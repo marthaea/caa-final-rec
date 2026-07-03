@@ -30,6 +30,8 @@ flowchart TD
 
 Any person registering with a non-`@caa.co.ug` email address.
 
+> **Demo account:** `j.bukenya@gmail.com` (any password) — pre-seeded with 3 applications (1 Shortlisted, 1 Under Review, 1 Pending).
+
 ```mermaid
 flowchart TD
     START([Visit portal]) --> HOME[Homepage — hero, search, featured jobs]
@@ -44,25 +46,42 @@ flowchart TD
     LOGIN --> APPLY_BTN
 
     APPLY_BTN -- Signed in --> CV_CHECK{CV already saved?}
-    CV_CHECK -- No --> APPLY["/apply?jobId=N — 8-step form"]
-    CV_CHECK -- Yes --> REVIEW["Review & Edit saved CV"]
-    REVIEW --> APPLY
+    CV_CHECK -- No --> APPLY["/apply?jobId=N"]
+    CV_CHECK -- Yes --> REVIEW_EDIT["Review & Edit saved CV"]
+    REVIEW_EDIT --> APPLY
 
-    APPLY --> STEP0[Step 0: Personal Info]
-    STEP0 --> STEP1[Step 1: Qualifications]
-    STEP1 --> STEP2[Step 2: Skills]
-    STEP2 --> STEP3[Step 3: Work Experience]
-    STEP3 --> STEP4[Step 4: Referees ×2 min]
-    STEP4 --> STEP5[Step 5: Next of Kin]
-    STEP5 --> STEP6[Step 6: Photo upload]
-    STEP6 --> STEP7[Step 7: Review & Submit]
-    STEP7 --> SUCCESS[Success modal — Reference number issued]
+    APPLY --> SCREENING{Job has screening\nquestions?}
+    SCREENING -- Yes --> ELIGIBILITY_STEP["Step 0: Eligibility\n(Yes/No or numeric questions)"]
+    SCREENING -- No --> STEP0
+    ELIGIBILITY_STEP --> STEP0
+
+    STEP0[Step: Personal Info]
+    STEP0 --> STEP1[Step: Qualifications]
+    STEP1 --> STEP2[Step: Skills]
+    STEP2 --> STEP3[Step: Work Experience]
+    STEP3 --> STEP4[Step: Referees ×2 min]
+    STEP4 --> STEP5[Step: Next of Kin]
+    STEP5 --> STEP6[Step: Passport Photo upload]
+    STEP6 --> STEP7[Step: Review & Submit]
+
+    STEP7 --> MANDATORY_CHECK{All mandatory\nfields filled?}
+    MANDATORY_CHECK -- No --> WARN["Warning banner lists missing fields\n(jump-to-step buttons)"]
+    WARN --> STEP7
+    MANDATORY_CHECK -- Yes --> SUBMIT[Submit application]
+
+    SUBMIT --> SCREENING_EVAL{Fails any\nscreening question?}
+    SCREENING_EVAL -- No --> SUCCESS[Success modal — Reference number issued]
+    SCREENING_EVAL -- Yes --> SUCCESS_SILENT["Success modal shown\n(candidate unaware)\nStatus silently set to Declined"]
 
     SUCCESS --> DASH[/dashboard — Candidate dashboard]
+    SUCCESS_SILENT --> DASH
+
     DASH --> STATUS[Track application status]
     DASH --> NOTIF[Read HR notifications]
     DASH --> PDF[Download application PDF]
-    DASH --> WITHDRAW[Withdraw application]
+    DASH --> WITHDRAW_CHECK{Status allows\nwithdrawal?}
+    WITHDRAW_CHECK -- "Pending / Under Review" --> WITHDRAW[Withdraw application ✓]
+    WITHDRAW_CHECK -- "Shortlisted / Interview / Offered" --> WITHDRAW_BLOCKED["Withdraw disabled\n(tooltip explains why)"]
 ```
 
 ---
@@ -88,7 +107,7 @@ flowchart TD
     VALIDATED -- Yes --> LOGIN[/login]
     LOGIN --> APPLY_BTN
 
-    APPLY_BTN -- Signed in --> APPLY[/apply?jobId=N — same 8-step form]
+    APPLY_BTN -- Signed in --> APPLY[/apply?jobId=N — same multi-step form]
     APPLY --> SUBMIT[Submit application]
     SUBMIT --> DASH[/dashboard]
     DASH --> MONITOR["Monitor shortlist / interview\nstatus via notifications"]
@@ -107,7 +126,7 @@ flowchart TD
     START([Visit /admin]) --> LOGIN_FORM[HR login form]
     LOGIN_FORM --> QUICK[Quick-fill: Super Admin button]
     QUICK --> AUTH[Authenticate → role = super]
-    AUTH --> SIDEBAR["Sidebar: all tabs unlocked"]
+    AUTH --> SIDEBAR["Sidebar: all tabs unlocked\n(mobile: hamburger menu ☰)"]
 
     SIDEBAR --> TAB_DASH[Dashboard — KPI cards + 3 charts]
     SIDEBAR --> TAB_JOBS[Jobs — manage all listings]
@@ -127,6 +146,16 @@ flowchart TD
     ACTIONS --> NOTIF[In-app notification sent to candidate]
     ACTIONS --> AUDIT_LOG[Entry added to Audit Log]
 
+    TAB_APPS --> BATCH["Batch actions\n(with loading spinner)"]
+    BATCH --> RUN_SCREEN["Run Auto-Screening\n→ evaluates screening questions + CV keywords"]
+    RUN_SCREEN --> CONFIRM_SCREEN["Confirm & Apply Results\n→ Shortlist passes / Decline fails\n(single bulk write)"]
+    BATCH --> APPROVE_INT["Approve All for Interview\n→ moves all Shortlisted → Interview\n(single bulk write)"]
+
+    TAB_CRITERIA --> SELECT_JOB[Select job from dropdown]
+    SELECT_JOB --> KEYWORD_RULES[Set min CGPA + required keywords]
+    SELECT_JOB --> SCREENING_QS["Add screening questions:\n• Yes/No qualifier/disqualifier\n• Numeric range qualifier/disqualifier"]
+    SCREENING_QS --> SHOW_ON_FORM["Questions shown on candidate's\nEligibility step when applying"]
+
     TAB_PERMS --> OVERRIDE["Toggle 9 permissions per HR user\nOverrides stored in localStorage"]
     TAB_SETTINGS --> CONFIG["Min age / session timeout\nOrg name / internal-job visibility"]
 ```
@@ -142,7 +171,7 @@ flowchart TD
     START([Visit /admin]) --> LOGIN_FORM[HR login form]
     LOGIN_FORM --> QUICK[Quick-fill: HR Director button]
     QUICK --> AUTH[Authenticate → role = hr]
-    AUTH --> SIDEBAR["Sidebar: limited tabs"]
+    AUTH --> SIDEBAR["Sidebar: limited tabs\n(mobile: hamburger menu ☰)"]
 
     SIDEBAR --> TAB_DASH[Dashboard — KPIs + charts]
     SIDEBAR --> TAB_JOBS[Jobs — create / edit / delete]
@@ -172,7 +201,7 @@ flowchart TD
     START([Visit /admin]) --> LOGIN_FORM[HR login form]
     LOGIN_FORM --> QUICK[Quick-fill: Recruiter button]
     QUICK --> AUTH[Authenticate → role = recruiter]
-    AUTH --> SIDEBAR["Sidebar: 3 tabs only"]
+    AUTH --> SIDEBAR["Sidebar: 3 tabs only\n(mobile: hamburger menu ☰)"]
 
     SIDEBAR --> TAB_APPS[Applications — review candidates]
     SIDEBAR --> TAB_CRITERIA[Criteria — set screening rules per job]
@@ -192,7 +221,8 @@ flowchart TD
 
     TAB_CRITERIA --> SELECT_JOB[Select job from dropdown]
     SELECT_JOB --> SET_RULES["Set min CGPA\nAdd required keywords\nAdd notes"]
-    SET_RULES --> SAVE[Save → used by auto-qualify on next review]
+    SELECT_JOB --> ADD_SCREENING["Add precise screening questions\n(Yes/No or numeric range)"]
+    ADD_SCREENING --> SAVE[Save → used by auto-qualify + candidate eligibility step]
 ```
 
 ---

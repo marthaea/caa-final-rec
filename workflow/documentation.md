@@ -1,7 +1,7 @@
 # CAA Uganda e-Recruitment Portal — Full Documentation
 
 > **Project type:** Demo / showcase frontend — no backend. All state is held in `AppContext` + `localStorage` and resets when the browser data is cleared.
-> **Last updated:** June 2026
+> **Last updated:** July 2026
 
 ---
 
@@ -49,20 +49,23 @@ The following features are fully implemented and working in the current demo bui
 - **Homepage** — hero image slideshow, live-filtered search bar, stats counter, featured vacancies grid
 - **Vacancies page** — dynamic department tabs computed from live job data, skeleton loading, internal-access badge for CAA staff
 - **Job detail page** — full rich-text layout per vacancy (description, responsibilities, requirements, benefits, quick-facts sidebar, sticky apply CTA)
-- **8-step application form** — personal info, qualifications (Uganda curriculum O/A-Level dropdowns), skills, work experience, referees, next of kin, photo upload, review & submit
+- **8 or 9-step application form** — optional Eligibility step (screening questions) prepended when the job has them; then personal info, qualifications (Uganda curriculum O/A-Level dropdowns), skills, work experience, referees, next of kin, passport photo upload, review & submit
+- **Mandatory field validation on Review step** — submission is blocked with a warning banner listing each missing required field and a jump-to-step button; candidate cannot submit until all mandatory fields are complete
 - **CV auto-fill** — regex extraction from `.txt` / `.doc` upload (email, phone, NIN, DOB)
-- **Candidate dashboard** — application tracker table, status badges, progress bars, HR notifications panel with unread count, withdraw confirmation modal, edit-profile modal
+- **Candidate dashboard** — application tracker table, status badges, progress bars, HR notifications panel with unread count, withdraw confirmation modal, edit-profile modal; withdraw is disabled once the application status is Shortlisted, Interview, or Offered
 - **PDF download for candidates** — UCAA-letterheaded application summary generated client-side
+- **Demo candidate account** — `j.bukenya@gmail.com` (any password) pre-seeded with 3 applications (Shortlisted, Under Review, Pending); each candidate account only sees their own applications, never others'
 
 ### HR Console (Admin)
 - Role-based sidebar: Super Admin sees all 11 tabs; HR Director sees 7; Recruiter sees 3
+- **Mobile responsive** — on screens narrower than `md` (768 px), the sidebar collapses into a slide-in drawer triggered by a hamburger (☰) button in a sticky top bar; on desktop the sidebar stays static as before
 - **Dashboard tab** — 4 KPI cards + 3 recharts visualisations (Pie, Bar, Line); print via `window.open()`
 - **Jobs tab** — full CRUD for job listings; expired-listing detection; "view applications" shortcut
-- **Applications tab** — status filter chips; full candidate dossier modal; auto-qualification engine (age, qualification rank, experience years, CGPA, keyword matching); shortlist / interview / offer / decline actions
+- **Applications tab** — status filter chips; full candidate dossier modal; auto-qualification engine (age, qualification rank, experience years, CGPA, keyword matching + precise screening-question evaluation); shortlist / interview / offer / decline actions; batch actions (Run Auto-Screening, Confirm & Apply Results, Approve All for Interview) use single bulk state-write per batch and show a loading spinner while processing
 - **Interns tab** — CGPA-ranked list with colour coding; PDF export
 - **Staff tab** — 10 seeded CAA employee records; PDF export
 - **Reports tab** — 6 UCAA-letterheaded PDF reports (vacancies, applications, departmental summary, shortlisted dossiers, interns ranking, staff register)
-- **Criteria tab** — per-job min CGPA threshold + required keyword configuration
+- **Criteria tab** — per-job min CGPA threshold + required keyword configuration + precise screening questions (Yes/No qualifier/disqualifier or numeric-range qualifier/disqualifier); questions are surfaced on the candidate's Eligibility step and evaluated precisely at submission and during auto-screening
 - **Audit Log tab** (Super Admin only) — chronological log of every HR action; PDF export
 - **Settings tab** (Super Admin only) — min age, external/internal visibility toggle, org name, session timeout
 - **Permissions tab** (Super Admin only) — 9 toggleable permission overrides per HR user
@@ -195,6 +198,19 @@ The portal supports five distinct user types. Login behaviour is determined at s
 - **Password:** any password (no validation for demo)
 - **Access:** public job listings (external visibility only), application form, candidate dashboard
 - **Cannot see:** internal-only job listings
+- **Dashboard:** only shows the candidate's own applications (filtered by email) — never sees other candidates' records
+
+### 6.0 Demo Candidate — John Bukenya
+
+| Field | Value |
+|---|---|
+| Email | `j.bukenya@gmail.com` |
+| Password | any |
+| Full name | John Bukenya |
+| Pre-seeded applications | 3 (Shortlisted on job 1, Under Review on job 3, Pending on job 13) |
+
+A hint is shown below the login form so presenters can quickly sign in as the demo candidate.  
+The Withdraw button is disabled on the Shortlisted application (tooltip explains why).
 
 ### 6.2 Internal Candidate (CAA Staff)
 
@@ -320,18 +336,33 @@ A full-page layout for each vacancy. Content is entirely rendered from the `DETA
 
 ### 8.5 Multi-Step Application Form (`/apply?jobId=N`)
 
-8-step form with a progress stepper component at the top.
+8 or 9-step form with a progress stepper component at the top. A ninth step (Eligibility) is prepended when the selected job has screening questions configured in Criteria Setup.
 
-| Step | Name | Key fields |
-|---|---|---|
-| 0 | Personal | First/other/last name, DOB (age-validated against job's `minAge`), gender, nationality, NIN (`[A-Z]{2}\d{7}[A-Z]`), phone, address |
-| 1 | Qualifications | O-Level, A-Level, Certificate, Diploma, Degree, Masters, PhD entries; Uganda curriculum subject/grade dropdowns for O and A-Level |
-| 2 | Skills | Free-text chip add/remove |
-| 3 | Experience | Repeatable: job title, organisation, start, end, description |
-| 4 | Referees | Minimum 2: name, title, organisation, phone, email |
-| 5 | Next of Kin | Name, relationship, phone |
-| 6 | Photo | Passport-style photo upload |
-| 7 | Review | Read-only summary before final submit |
+| Step | Name | Condition | Key fields |
+|---|---|---|---|
+| 0 | Eligibility | Only when job has screening questions | Yes/No selects or numeric inputs per question; answers stored in `screeningAnswers` |
+| 1 | Personal | Always | First/other/last name, DOB (age-validated against job's `minAge`), gender, nationality, NIN (`[A-Z]{2}\d{7}[A-Z]`), phone, address |
+| 2 | Qualifications | Always | O-Level, A-Level, Certificate, Diploma, Degree, Masters, PhD entries; Uganda curriculum subject/grade dropdowns for O and A-Level |
+| 3 | Skills | Always | Free-text chip add/remove |
+| 4 | Experience | Always | Repeatable: job title, organisation, start, end, description |
+| 5 | Referees | Always | Minimum 2: name, title, organisation, phone, email |
+| 6 | Next of Kin | Always | Name, relationship, phone |
+| 7 | Passport Photo | Always | Passport-style photo upload |
+| 8 | Review | Always | Read-only summary with mandatory-field validation |
+
+**Mandatory field validation on Review step:** If any required field is missing, a warning banner lists them by name with "Go to step N" jump buttons. The Submit button remains disabled until every mandatory field is filled.
+
+**Silent screening evaluation on submit:** If the job has screening questions and the candidate's answers fail any qualifier or disqualifier rule, `addApplication` is called (reference number issued, success modal shown) and then `updateApplicationStatus` immediately sets the status to `"Declined"` — the candidate sees no difference.
+
+**CV auto-fill:** On Step 1 (Personal), a "Quick-fill from existing CV" banner lets the candidate upload a `.txt` or `.doc` file. `FileReader.readAsText()` extracts:
+- Email address (regex)
+- Uganda phone number (`+256` or `0` prefix patterns)
+- NIN (`[A-Z]{2}\d{7}[A-Z]` pattern)
+- Date of birth (`DD/MM/YYYY` pattern)
+
+If already has a saved CV, the form opens at the Review step for editing.
+
+**Submission:** Creates an application record, saves the CV to `cvStore` (keyed by email for admin lookup), triggers a toast, and shows the Success Modal with a reference number (`REF-2026-XXXXX`).
 
 **CV auto-fill:** On Step 0, a "Quick-fill from existing CV" banner lets the candidate upload a `.txt` or `.doc` file. `FileReader.readAsText()` extracts:
 - Email address (regex)
@@ -358,7 +389,7 @@ Visible only when logged in; redirects to `/login` if not.
 - **Notifications widget** — static shortlist and application-received cards
 - **Application Timeline** — step indicators (Submitted → Under Review → Shortlisted → Interview)
 
-**Withdraw confirmation modal** — two-button modal before removing an application.
+**Withdraw confirmation modal** — two-button modal before removing an application. The Withdraw button is only active when the application status is `Pending` or `Under Review`. When the status is `Shortlisted`, `Interview`, or `Offered`, the button is replaced by a disabled element with a tooltip: _"Applications can no longer be withdrawn once shortlisted."_
 
 **Edit Profile modal** — inline form to update first name, last name, email.
 
@@ -381,6 +412,7 @@ Accessed at `/admin`. Entry requires one of the three admin credentials. On succ
 - Role badge (Super Admin / HR Director / Recruiter) next to user name
 - Nav items rendered only for permissions the user's role allows
 - Sign-out button at the bottom
+- **Mobile responsive** — on narrow screens (< 768 px) the sidebar is hidden and slides in from the left when the hamburger (☰) button in the sticky top bar is tapped. A semi-transparent backdrop covers the page content; tapping it or navigating closes the drawer. On desktop (≥ 768 px) the sidebar is always visible as a static `w-56` column.
 
 ### 9.2 Dashboard Tab
 
@@ -422,6 +454,12 @@ Three recharts visualisations, each in its own card:
 - Editable notification message text area
 - On action: updates application status, sends an in-app `Notification` to the candidate's email, adds an Audit Log entry
 
+**Batch actions (performance-optimised):**
+- **Run Auto-Screening** — evaluates all Pending/Under Review applications against criteria (min CGPA, keywords, and precise screening-question answers). Shows a results preview (pass/fail per candidate). Processing runs after a `setTimeout(0)` so the loading spinner paints before the synchronous computation begins.
+- **Confirm & Apply Results** — applies the preview: all passed candidates become `Shortlisted`, all failed candidates become `Declined`. A single `bulkUpdateApplicationStatus` call writes the entire batch in one `setState` + one `localStorage.setItem`. Similarly, all notification emails are logged in one `bulkLogEmails` call.
+- **Approve All for Interview** — moves every `Shortlisted` candidate to `Interview` status in a single bulk write.
+- All three buttons show a spinning `RefreshCw` icon and are disabled while processing.
+
 ### 9.5 Interns Tab
 
 - Shows applications that have a CGPA field, sorted highest CGPA first
@@ -454,7 +492,13 @@ Per-job screening criteria setup:
 - Set minimum CGPA threshold
 - Add/remove required keywords (used by the auto-qualification check)
 - Notes field
-- Saved to `localStorage` keyed by job ID
+- **Precise screening questions** — each question has:
+  - **Text** — the question shown to the candidate (e.g. "Do you have a valid medical certificate?")
+  - **Type** — `qualifier` (must pass to be considered) or `disqualifier` (disqualifies if triggered)
+  - **Kind** — `yesno` (candidate answers Yes/No; configured qualifying answer is compared exactly) or `number` (candidate enters a number; min and/or max range is checked)
+  - Questions are surfaced on the candidate's Eligibility step when applying for this specific job
+  - `screeningAnswerPasses(question, answer)` evaluates each answer precisely; fuzzy keyword fallback is used only for legacy questions without a `kind`
+- Saved to `localStorage` keyed by job ID (`caa_criteria_v1`)
 
 ### 9.9 Audit Log Tab
 
@@ -571,6 +615,7 @@ type Application = {
   status: ApplicationStatus; completion: number;
   jobId?: number; candidateEmail?: string; candidateName?: string;
   cgpa?: number; university?: string;
+  screeningAnswers?: Record<string, string>; // keyed by ScreeningQuestion.id
 };
 
 type CvProfile = {
@@ -590,7 +635,24 @@ type Notification = {
   type: "shortlisted" | "declined" | "interview" | "offered" | "info";
 };
 
-type JobCriteria = { jobId: number; minCgpa?: number; requiredKeywords: string[]; notes?: string; };
+// Precise screening question — shown on candidate Eligibility step and evaluated by auto-screening
+type ScreeningQuestion = {
+  id: string;
+  text: string;
+  type: "qualifier" | "disqualifier";
+  kind?: "yesno" | "number";      // undefined = legacy fuzzy keyword match
+  qualifyingAnswer?: "Yes" | "No"; // for kind="yesno"
+  min?: number;                    // for kind="number"
+  max?: number;                    // for kind="number"
+};
+
+type JobCriteria = {
+  jobId: number;
+  minCgpa?: number;
+  requiredKeywords: string[];
+  notes?: string;
+  screeningQuestions?: ScreeningQuestion[];
+};
 
 type PermissionOverride = {
   email: string; role: AdminRole;
@@ -598,6 +660,34 @@ type PermissionOverride = {
   canViewStaff: boolean; canManageSettings: boolean; canGrantPermissions: boolean;
   canManageCriteria: boolean; canShortlist: boolean; canViewApplications: boolean;
 };
+```
+
+### 11.3 Key helper functions (AppContext.tsx)
+
+```typescript
+// Returns true only when the candidate is allowed to withdraw (not yet in the pipeline)
+export function canWithdraw(status: ApplicationStatus): boolean {
+  return !["Shortlisted", "Interview", "Offered"].includes(status);
+}
+
+// Evaluates a precise screening question answer; returns true if the answer passes
+export function screeningAnswerPasses(q: ScreeningQuestion, answer: string | undefined): boolean {
+  if (q.kind === "yesno") return !!answer && answer === (q.qualifyingAnswer ?? "Yes");
+  if (q.kind === "number") {
+    const n = answer !== undefined && answer !== "" ? Number(answer) : NaN;
+    if (Number.isNaN(n)) return false;
+    if (q.min !== undefined && n < q.min) return false;
+    if (q.max !== undefined && n > q.max) return false;
+    return true;
+  }
+  return true; // legacy: fuzzy keyword matching handled elsewhere
+}
+
+// Single setState + single localStorage.setItem for an entire batch of status updates
+const bulkUpdateApplicationStatus: Ctx["bulkUpdateApplicationStatus"] = (updates) => { ... };
+
+// Single setState + single localStorage.setItem for an entire batch of email log entries
+const bulkLogEmails: Ctx["bulkLogEmails"] = (emails) => { ... };
 ```
 
 ---
@@ -768,7 +858,32 @@ Internal users additionally see the 2 Operations listings (IDs 7 and 14).
 [build.environment]
   NODE_VERSION = "22"
   NITRO_PRESET = "netlify"
+
+# Static assets from Vite are content-hashed — safe to cache for 1 year
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# Non-hashed public files (images, favicon) — short cache
+[[headers]]
+  for = "/*.png"
+  [headers.values]
+    Cache-Control = "public, max-age=3600, must-revalidate"
+
+[[headers]]
+  for = "/*.jpg"
+  [headers.values]
+    Cache-Control = "public, max-age=3600, must-revalidate"
+
+# HTML / SSR responses — always revalidate so users get the latest deploy
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
 ```
+
+**Cache strategy rationale:**  Vite fingerprints all JS/CSS bundles (e.g. `index-abc123.js`) so those are immutable and can be cached for a year. HTML and SSR responses are not fingerprinted — they must revalidate on every load so users aren't served a stale page after a new deploy. Without these rules Netlify's CDN would cache HTML for its default TTL and devices would see an old version of the app until the cache expired.
 
 ### 15.2 How it works
 
@@ -868,3 +983,5 @@ aviation-careers-hub-main/
 | Session persistence | Auth state persists across browser refreshes via `localStorage` but has no expiry enforcement beyond the settings timeout field. |
 | Internal staff list | Only 3 employee numbers are seeded (`CAA-1001`, `CAA-1002`, `CAA-1003`). |
 | Charts are not printable cross-browser | The `window.open()` + `document.write()` print method works in Chromium browsers; some browsers may block the popup. |
+| Silent auto-decline | When a candidate fails screening questions the portal confirms submission normally; the decline status is only visible in the admin console. No email is sent to inform the candidate. |
+| Screening question fuzzy fallback | Legacy criteria without a `kind` field still fall back to fuzzy keyword matching against the serialised CV JSON, which can produce false positives. |
