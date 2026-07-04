@@ -456,7 +456,7 @@ function DashboardTab({ jobs, applications, isExpired, navigate }: any) {
           const items = [
             { count: pendingAppsCount,       label: "application" + (pendingAppsCount !== 1 ? "s" : "") + " awaiting first review", color: "text-caa-navy",   bg: "bg-caa-navy/8",     tab: "apps"      },
             { count: awaitingInterviewCount, label: "shortlisted candidate" + (awaitingInterviewCount !== 1 ? "s" : "") + " to invite for interview", color: "text-purple-700", bg: "bg-purple-50",  tab: "apps"      },
-            { count: closingSoonCount,       label: "vacancy" + (closingSoonCount !== 1 ? "ies" : "y") + " closing within 7 days", color: "text-caa-danger", bg: "bg-caa-danger/8",  tab: "jobs"      },
+            { count: closingSoonCount,       label: "vacanc" + (closingSoonCount !== 1 ? "ies" : "y") + " closing within 7 days", color: "text-caa-danger", bg: "bg-caa-danger/8",  tab: "jobs"      },
           ].filter((i) => i.count > 0);
           return (
             <div className="caa-card p-4">
