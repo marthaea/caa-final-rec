@@ -27,7 +27,7 @@ const DEPT_TABS = [
 ];
 
 function VacanciesPage() {
-  const { jobs, canSeeJob, auth } = useApp();
+  const { jobs, canSeeJob, auth, trackEvent } = useApp();
   const [active, setActive] = useState("all");
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(false);
@@ -36,6 +36,12 @@ function VacanciesPage() {
     const t = setTimeout(() => setLoading(false), 380);
     return () => clearTimeout(t);
   }, [active]);
+  useEffect(() => {
+    if (!q.trim()) return;
+    const t = setTimeout(() => trackEvent({ type: "search", query: q.trim() }), 700);
+    return () => clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q]);
   const visible = useMemo(() => jobs.filter(canSeeJob), [jobs, canSeeJob]);
   const byTab = active === "all" ? visible : visible.filter((j) => j.deptKey === active);
   const filtered = useMemo(() => {

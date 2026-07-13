@@ -781,3 +781,192 @@ export function downloadJobAdvert(job: Job, actor: string) {
   footer(doc, actor);
   doc.save(`caa-job-advert-${(job.abbr || String(job.id)).toLowerCase()}-${Date.now()}.pdf`);
 }
+
+// ─── Time-to-hire report ──────────────────────────────────────────────────────
+
+export function downloadTimeToHireReport(apps: Application[], jobs: Job[], actor: string) {
+  const doc = new jsPDF();
+  header(doc, "Time-to-Hire Report", `Days from application date to current status — ${new Date().toLocaleDateString()}`);
+
+  const jobMap = new Map(jobs.map((j) => [j.id, j]));
+  const byJob: Record<number, { title: string; count: number; totalDays: number; offered: number }> = {};
+
+  apps.forEach((a) => {
+    if (!a.jobId) return;
+    const d = new Date(a.date);
+    if (Number.isNaN(d.getTime())) return;
+    const days = Math.round((Date.now() - d.getTime()) / 86_400_000);
+    if (!byJob[a.jobId]) byJob[a.jobId] = { title: jobMap.get(a.jobId)?.title ?? `Job #${a.jobId}`, count: 0, totalDays: 0, offered: 0 };
+    byJob[a.jobId].count++;
+    byJob[a.jobId].totalDays += days;
+    if (a.status === "Offered") byJob[a.jobId].offered++;
+  });
+
+  const rows = Object.entries(byJob).map(([, v]) => [
+    v.title,
+    v.count,
+    v.offered,
+    v.count > 0 ? `${Math.round(v.totalDays / v.count)} days` : "—",
+    v.offered > 0 ? `${Math.round(v.totalDays / v.offered)} days` : "—",
+  ]);
+
+  autoTable(doc, {
+    startY: 65,
+    head: [["Job Title", "Applications", "Offers Made", "Avg Days (all)", "Avg Days (to offer)"]],
+    body: rows,
+    headStyles: { fillColor: NAVY, textColor: 255, fontStyle: "bold" },
+    styles: { fontSize: 8.5, cellPadding: 2.5 },
+    alternateRowStyles: { fillColor: [245, 247, 250] },
+  });
+
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 100, 100);
+  doc.text("Note: 'Avg Days (all)' counts from application date to today. 'Avg Days (to offer)' applies to offered candidates only.", 10, (doc as any).lastAutoTable.finalY + 6, { maxWidth: 190 });
+  footer(doc, actor);
+  doc.save(`caa-time-to-hire-${Date.now()}.pdf`);
+}
+
+// ─── Diversity summary ────────────────────────────────────────────────────────
+
+export function downloadDiversityReport(apps: Application[], cvStore: Record<string, CvProfile>, actor: string) {
+  const doc = new jsPDF();
+  header(doc, "Diversity Summary", `Gender breakdown based on available CV data — ${new Date().toLocaleDateString()}`);
+
+  let male = 0, female = 0, other = 0, unknown = 0;
+  apps.forEach((a) => {
+    const cv = a.candidateEmail ? cvStore[a.candidateEmail.toLowerCase()] : undefined;
+    if (!cv) { unknown++; return; }
+    const g = (cv.personal?.gender ?? "").toLowerCase();
+    if (g === "male") male++;
+    else if (g === "female") female++;
+    else if (g) other++;
+    else unknown++;
+  });
+  const total = apps.length;
+  const pct = (n: number) => total > 0 ? `${((n / total) * 100).toFixed(1)}%` : "—";
+
+  autoTable(doc, {
+    startY: 65,
+    head: [["Gender", "Count", "Percentage"]],
+    body: [
+      ["Male",    male,    pct(male)],
+      ["Female",  female,  pct(female)],
+      ["Other",   other,   pct(other)],
+      ["Not available", unknown, pct(unknown)],
+      ["TOTAL",   total,   "100%"],
+    ],
+    headStyles: { fillColor: NAVY, textColor: 255, fontStyle: "bold" },
+    styles: { fontSize: 9, cellPadding: 2.5 },
+    alternateRowStyles: { fillColor: [245, 247, 250] },
+    tableWidth: 120,
+  });
+
+  const y = (doc as any).lastAutoTable.finalY + 12;
+  doc.setFont("helvetica", "bold"); doc.setFontSize(10); doc.setTextColor(...NAVY);
+  doc.text("Breakdown by Department", 10, y);
+  const depts = Array.from(new Set(apps.map((a) => a.dept)));
+  const deptRows = depts.map((dept) => {
+    const ds = apps.filter((a) => a.dept === dept);
+    const dm = ds.filter((a) => { const cv = a.candidateEmail ? cvStore[a.candidateEmail.toLowerCase()] : undefined; return cv?.personal?.gender?.toLowerCase() === "male"; }).length;
+    const df = ds.filter((a) => { const cv = a.candidateEmail ? cvStore[a.candidateEmail.toLowerCase()] : undefined; return cv?.personal?.gender?.toLowerCase() === "female"; }).length;
+    return [dept, ds.length, dm, df, ds.length > 0 ? `${((df / ds.length) * 100).toFixed(0)}% F` : "—"];
+  });
+  autoTable(doc, {
+    startY: y + 4,
+    head: [["Department", "Total", "Male", "Female", "Female %"]],
+    body: deptRows,
+    headStyles: { fillColor: NAVY, textColor: 255, fontStyle: "bold" },
+    styles: { fontSize: 8.5, cellPadding: 2.5 },
+    alternateRowStyles: { fillColor: [245, 247, 250] },
+  });
+
+  doc.setFontSize(7.5); doc.setTextColor(100, 100, 100);
+  doc.text("Note: gender data available only for candidates who submitted a full CV through the portal.", 10, (doc as any).lastAutoTable.finalY + 6, { maxWidth: 190 });
+  footer(doc, actor);
+  doc.save(`caa-diversity-${Date.now()}.pdf`);
+}
+
+// ─── Screening pass rate ──────────────────────────────────────────────────────
+
+export function downloadScreeningPassRateReport(apps: Application[], jobs: Job[], actor: string) {
+  const doc = new jsPDF();
+  header(doc, "Screening Pass Rate", `Shortlist conversion by vacancy — ${new Date().toLocaleDateString()}`);
+
+  const jobMap = new Map(jobs.map((j) => [j.id, j]));
+  const byJob: Record<number, { title: string; total: number; passed: number; declined: number }> = {};
+
+  apps.forEach((a) => {
+    if (!a.jobId) return;
+    if (!byJob[a.jobId]) byJob[a.jobId] = { title: jobMap.get(a.jobId)?.title ?? `Job #${a.jobId}`, total: 0, passed: 0, declined: 0 };
+    byJob[a.jobId].total++;
+    if (["Shortlisted", "Interview", "Offered"].includes(a.status)) byJob[a.jobId].passed++;
+    if (a.status === "Declined") byJob[a.jobId].declined++;
+  });
+
+  const rows = Object.values(byJob)
+    .sort((a, b) => b.total - a.total)
+    .map((v) => [
+      v.title, v.total, v.passed, v.declined,
+      v.total > 0 ? `${((v.passed / v.total) * 100).toFixed(1)}%` : "—",
+    ]);
+
+  autoTable(doc, {
+    startY: 65,
+    head: [["Job Title", "Total Apps", "Shortlisted+", "Declined", "Pass Rate"]],
+    body: rows,
+    headStyles: { fillColor: NAVY, textColor: 255, fontStyle: "bold" },
+    styles: { fontSize: 8.5, cellPadding: 2.5 },
+    alternateRowStyles: { fillColor: [245, 247, 250] },
+  });
+
+  doc.setFontSize(7.5); doc.setTextColor(100, 100, 100);
+  doc.text("Pass rate = (Shortlisted + Interview + Offered) ÷ Total applicants per vacancy.", 10, (doc as any).lastAutoTable.finalY + 6, { maxWidth: 190 });
+  footer(doc, actor);
+  doc.save(`caa-screening-pass-rate-${Date.now()}.pdf`);
+}
+
+// ─── Applicants per closing date ──────────────────────────────────────────────
+
+export function downloadApplicantsPerClosingDateReport(
+  apps: Application[], jobs: Job[], actor: string,
+  fromDate?: string, toDate?: string,
+) {
+  const doc = new jsPDF();
+  const rangeLabel = fromDate || toDate
+    ? ` (${fromDate || "start"} – ${toDate || "now"})`
+    : "";
+  header(doc, "Applicants per Closing Date", `Vacancy demand by deadline${rangeLabel} — ${new Date().toLocaleDateString()}`);
+
+  const filtered = apps.filter((a) => {
+    if (!fromDate && !toDate) return true;
+    const d = new Date(a.date);
+    if (fromDate && d < new Date(fromDate)) return false;
+    if (toDate && d > new Date(toDate)) return false;
+    return true;
+  });
+
+  const jobMap = new Map(jobs.map((j) => [j.id, j]));
+  const byJob: Record<number, { title: string; closes: string; count: number }> = {};
+  filtered.forEach((a) => {
+    if (!a.jobId) return;
+    const j = jobMap.get(a.jobId);
+    if (!byJob[a.jobId]) byJob[a.jobId] = { title: j?.title ?? `Job #${a.jobId}`, closes: j?.closes ?? "—", count: 0 };
+    byJob[a.jobId].count++;
+  });
+
+  const rows = Object.values(byJob)
+    .sort((a, b) => b.count - a.count)
+    .map((v) => [v.title, v.closes, v.count]);
+
+  autoTable(doc, {
+    startY: 65,
+    head: [["Job Title", "Closing Date", "Applications Received"]],
+    body: rows,
+    headStyles: { fillColor: NAVY, textColor: 255, fontStyle: "bold" },
+    styles: { fontSize: 8.5, cellPadding: 2.5 },
+    alternateRowStyles: { fillColor: [245, 247, 250] },
+  });
+
+  footer(doc, actor);
+  doc.save(`caa-applicants-per-closing-date-${Date.now()}.pdf`);
+}

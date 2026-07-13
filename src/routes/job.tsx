@@ -659,12 +659,16 @@ function writeSaved(ids: number[]) {
 
 function JobDetailPage() {
   const { jobId } = Route.useSearch();
-  const { jobs, auth, openSignInPrompt, pushToast } = useApp();
+  const { jobs, auth, openSignInPrompt, pushToast, trackEvent } = useApp();
   const navigate = useNavigate();
   const job = jobs.find((j) => j.id === jobId);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => { setSaved(readSaved().includes(jobId)); }, [jobId]);
+  useEffect(() => {
+    if (job) trackEvent({ type: "job_view", jobId: job.id, jobTitle: job.title });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobId]);
 
   if (!job) {
     return (
@@ -688,9 +692,11 @@ function JobDetailPage() {
     writeSaved(next);
     setSaved(next.includes(jobId));
     pushToast({ type: "info", title: next.includes(jobId) ? "Saved for later" : "Removed from saved", message: job.title });
+    if (next.includes(jobId)) trackEvent({ type: "save_job", jobId: job.id, jobTitle: job.title });
   };
 
   const handleApply = () => {
+    trackEvent({ type: "apply_click", jobId: job.id, jobTitle: job.title });
     if (!auth.isLoggedIn) { openSignInPrompt(); return; }
     navigate({ to: "/apply", search: { jobId } });
   };
@@ -723,14 +729,6 @@ function JobDetailPage() {
               {saved ? <BookmarkCheck className="h-3.5 w-3.5" /> : <Bookmark className="h-3.5 w-3.5" />}
               {saved ? "Saved" : "Save"}
             </button>
-            {!isExpired && (
-              <button
-                onClick={handleApply}
-                className="px-5 py-2 bg-caa-navy text-white text-sm font-semibold rounded hover:bg-caa-navy-2 transition-colors"
-              >
-                Apply Now
-              </button>
-            )}
           </div>
         </div>
 

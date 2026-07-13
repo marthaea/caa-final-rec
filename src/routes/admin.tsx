@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { z } from "zod";
 import {
@@ -10,19 +10,22 @@ import {
   LayoutDashboard, FileText, GraduationCap, Download, ClipboardList, Settings,
   ChevronRight, FileDown, RefreshCw, CheckCircle2, XCircle, Bell, Eye, EyeOff,
   Printer, Lock, Filter, TrendingUp, Upload, FileSearch, Mail, ExternalLink,
-  Menu, X,
+  Menu, X, Zap, Activity,
 } from "lucide-react";
 import {
   useApp, CAA_STAFF, HR_USERS, canAccess, screeningAnswerPasses,
   type Job, type Visibility, type QualLevel, type AuditEntry, type AdminSettings,
   type Application, type ApplicationStatus, type JobCriteria, type ScreeningQuestion,
-  type PermissionOverride, type AdminRole, type SentEmail,
+  type PermissionOverride, type AdminRole, type SentEmail, type AnalyticsEvent,
 } from "@/context/AppContext";
 import { SALARY_BANDS, EMPLOYMENT_TYPES, DEPARTMENTS, QUAL_LEVELS } from "@/lib/uganda-curriculum";
 import {
   downloadJobsReport, downloadApplicationsReport, downloadDepartmentSummary,
   downloadAuditLog, downloadInternsReport, downloadStaffReport, downloadJobAdvert,
-  downloadScreeningReport, downloadOfferLetter, type ScreeningReportEntry, type StaffRecord,
+  downloadScreeningReport, downloadOfferLetter,
+  downloadTimeToHireReport, downloadDiversityReport,
+  downloadScreeningPassRateReport, downloadApplicantsPerClosingDateReport,
+  type ScreeningReportEntry, type StaffRecord,
 } from "@/lib/admin-pdf";
 import { extractPdfText } from "@/lib/pdf-extract";
 
@@ -30,7 +33,7 @@ import { extractPdfText } from "@/lib/pdf-extract";
 
 export const Route = createFileRoute("/admin")({
   validateSearch: z.object({
-    tab: z.enum(["login", "dashboard", "jobs", "apps", "emails", "interns", "staff", "reports", "audit", "settings", "criteria", "permissions"]).optional(),
+    tab: z.enum(["login", "dashboard", "jobs", "apps", "emails", "interns", "analytics", "staff", "reports", "audit", "settings", "criteria", "permissions"]).optional(),
     jobId: z.coerce.number().optional(),
   }),
   head: () => ({ meta: [{ title: "HR Console — CAA Uganda" }] }),
@@ -67,6 +70,7 @@ const ALL_NAV = [
   { key: "apps",        label: "Applications",      Icon: FileText,         perm: "canViewApplications" as const },
   { key: "emails",      label: "Email Log",         Icon: Mail,             perm: "canViewApplications" as const },
   { key: "interns",     label: "Interns (CGPA)",    Icon: GraduationCap,    perm: "canViewApplications" as const },
+  { key: "analytics",   label: "Site Analytics",    Icon: Activity,         perm: "canViewAudit" as const },
   { key: "staff",       label: "Internal Staff",    Icon: Users,            perm: "canViewStaff" as const },
   { key: "reports",     label: "Reports & Exports", Icon: Download,         perm: "canExport" as const },
   { key: "criteria",    label: "Criteria Setup",    Icon: Filter,           perm: "canManageCriteria" as const },
@@ -84,7 +88,8 @@ function AdminPage() {
           pushToast, audit, settings, updateSettings, logAction, updateApplicationStatus, bulkUpdateApplicationStatus,
           notifications, criteria, saveCriteria,
           permissionOverrides, savePermissionOverride, cvStore,
-          sentEmails, logEmail, bulkLogEmails, clearEmailLog } = useApp();
+          sentEmails, logEmail, bulkLogEmails, clearEmailLog,
+          analyticsEvents } = useApp();
   const { tab = auth.accountType === "admin" ? "dashboard" : "login", jobId } = Route.useSearch();
   const navigate = useNavigate();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -120,7 +125,7 @@ function AdminPage() {
   const closingSoon     = jobs.filter((j: Job) => {
     if (isExpired(j)) return false;
     const diff = (new Date(j.closesAt).getTime() - Date.now()) / 86_400_000;
-    return diff > 0 && diff <= 7;
+    return diff > 0 && diff <= (settings.closingSoonDays ?? 7);
   }).length;
   const actionCount = pendingApps + awaitingInterview + closingSoon + unreadCount;
 
@@ -164,7 +169,7 @@ function AdminPage() {
           </div>
           {pendingApps > 0       && <p className="text-[10px] text-white/55 pl-5 leading-5">· {pendingApps} new application{pendingApps !== 1 ? "s" : ""}</p>}
           {awaitingInterview > 0 && <p className="text-[10px] text-white/55 pl-5 leading-5">· {awaitingInterview} awaiting interview</p>}
-          {closingSoon > 0       && <p className="text-[10px] text-white/55 pl-5 leading-5">· {closingSoon} job{closingSoon !== 1 ? "s" : ""} closing in ≤7 days</p>}
+          {closingSoon > 0       && <p className="text-[10px] text-white/55 pl-5 leading-5">· {closingSoon} job{closingSoon !== 1 ? "s" : ""} closing in ≤{settings.closingSoonDays ?? 7} days</p>}
           {unreadCount > 0       && <p className="text-[10px] text-white/55 pl-5 leading-5">· {unreadCount} unread alert{unreadCount !== 1 ? "s" : ""}</p>}
         </button>
       )}
@@ -198,13 +203,14 @@ function AdminPage() {
           <p className="text-sm font-semibold truncate">{activeLabel}</p>
         </div>
         <div className="px-4 sm:px-6 py-4 sm:py-6 max-w-5xl">
-          {tab === "dashboard"   && <DashboardTab jobs={jobs} applications={applications} isExpired={isExpired} navigate={navigate} role={role} />}
+          {tab === "dashboard"   && <DashboardTab jobs={jobs} applications={applications} isExpired={isExpired} navigate={navigate} role={role} settings={settings} />}
           {tab === "jobs"        && canAccess(role, "canManageJobs", perms) && <JobsTab jobs={jobs} isExpired={isExpired} addJob={addJob} updateJob={updateJob} deleteJob={deleteJob} onViewApps={(id: number) => navigate({ to: "/admin", search: { tab: "apps", jobId: id } })} />}
           {tab === "apps"        && canAccess(role, "canViewApplications", perms) && <AppsTab jobs={jobs} applications={applications} jobId={jobId} cvStore={cvStore} updateStatus={updateApplicationStatus} bulkUpdateStatus={bulkUpdateApplicationStatus} logAction={logAction} actor={actor} criteria={criteria} role={role} perms={perms} logEmail={logEmail} bulkLogEmails={bulkLogEmails} />}
           {tab === "emails"      && canAccess(role, "canViewApplications", perms) && <EmailsTab sentEmails={sentEmails} clearEmailLog={clearEmailLog} />}
-          {tab === "interns"     && canAccess(role, "canViewApplications", perms) && <InternsTab applications={applications} jobs={jobs} actor={actor} />}
+          {tab === "interns"     && canAccess(role, "canViewApplications", perms) && <InternsTab applications={applications} jobs={jobs} actor={actor} updateStatus={updateApplicationStatus} bulkUpdateStatus={bulkUpdateApplicationStatus} canShortlist={canAccess(role, "canShortlist", perms)} logAction={logAction} />}
+          {tab === "analytics"   && canAccess(role, "canViewAudit", perms) && <AnalyticsTab analyticsEvents={analyticsEvents} />}
           {tab === "staff"       && canAccess(role, "canViewStaff", perms) && <StaffTab actor={actor} logAction={logAction} />}
-          {tab === "reports"     && canAccess(role, "canExport", perms) && <ReportsTab jobs={jobs} applications={applications} audit={audit} actor={actor} />}
+          {tab === "reports"     && canAccess(role, "canExport", perms) && <ReportsTab jobs={jobs} applications={applications} audit={audit} actor={actor} cvStore={cvStore} />}
           {tab === "criteria"    && canAccess(role, "canManageCriteria", perms) && <CriteriaTab jobs={jobs} criteria={criteria} saveCriteria={saveCriteria} logAction={logAction} />}
           {tab === "audit"       && canAccess(role, "canViewAudit", perms) && <AuditTab audit={audit} actor={actor} />}
           {tab === "settings"    && canAccess(role, "canManageSettings", perms) && <SettingsTab settings={settings} updateSettings={updateSettings} logAction={logAction} />}
@@ -341,9 +347,38 @@ function AdminLogin({ onLogin }: { onLogin: (email: string, pw: string) => void 
   );
 }
 
+// ─── Scroll-in animation wrapper ─────────────────────────────────────────────
+
+function AnimatedSection({ children, delay = 0, className = "" }: { children: React.ReactNode; delay?: number; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const obs = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) { setVisible(true); obs.disconnect(); }
+    }, { threshold: 0.08 });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+  return (
+    <div
+      ref={ref}
+      className={className}
+      style={{
+        opacity: visible ? 1 : 0,
+        transform: visible ? "none" : "translateY(18px)",
+        transition: `opacity 0.45s ease ${delay}ms, transform 0.45s ease ${delay}ms`,
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 // ─── Dashboard ────────────────────────────────────────────────────────────────
 
-function DashboardTab({ jobs, applications, isExpired, navigate }: any) {
+function DashboardTab({ jobs, applications, isExpired, navigate, settings }: any) {
   const activeJobs = jobs.filter((j: Job) => !isExpired(j));
   const printRef = useRef<HTMLDivElement>(null);
 
@@ -392,7 +427,7 @@ function DashboardTab({ jobs, applications, isExpired, navigate }: any) {
       </div>
 
       {/* Stat cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <AnimatedSection className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[
           { Icon: Briefcase,     label: "Active Listings",      n: activeJobs.length,    color: "text-caa-navy",    tab: "jobs" },
           { Icon: Users,         label: "Total Applications",   n: applications.length,  color: "text-caa-navy-2",  tab: "apps" },
@@ -405,10 +440,10 @@ function DashboardTab({ jobs, applications, isExpired, navigate }: any) {
             <p className={`font-bold text-3xl mt-1 ${s.color}`}>{s.n}</p>
           </button>
         ))}
-      </div>
+      </AnimatedSection>
 
       {/* Recruitment Funnel + Pending Actions */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      <AnimatedSection delay={80} className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {/* Funnel */}
         <div className="caa-card p-4">
           <h3 className="text-xs font-semibold uppercase tracking-widest text-caa-navy mb-4">Recruitment Funnel</h3>
@@ -448,15 +483,16 @@ function DashboardTab({ jobs, applications, isExpired, navigate }: any) {
         {(() => {
           const pendingAppsCount     = applications.filter((a: Application) => a.status === "Pending").length;
           const awaitingInterviewCount = applications.filter((a: Application) => a.status === "Shortlisted").length;
+          const csDays = settings?.closingSoonDays ?? 7;
           const closingSoonCount     = jobs.filter((j: Job) => {
             if (isExpired(j)) return false;
             const diff = (new Date(j.closesAt).getTime() - Date.now()) / 86_400_000;
-            return diff > 0 && diff <= 7;
+            return diff > 0 && diff <= csDays;
           }).length;
           const items = [
             { count: pendingAppsCount,       label: "application" + (pendingAppsCount !== 1 ? "s" : "") + " awaiting first review", color: "text-caa-navy",   bg: "bg-caa-navy/8",     tab: "apps"      },
             { count: awaitingInterviewCount, label: "shortlisted candidate" + (awaitingInterviewCount !== 1 ? "s" : "") + " to invite for interview", color: "text-purple-700", bg: "bg-purple-50",  tab: "apps"      },
-            { count: closingSoonCount,       label: "vacanc" + (closingSoonCount !== 1 ? "ies" : "y") + " closing within 7 days", color: "text-caa-danger", bg: "bg-caa-danger/8",  tab: "jobs"      },
+            { count: closingSoonCount,       label: "vacanc" + (closingSoonCount !== 1 ? "ies" : "y") + ` closing within ${csDays} days`, color: "text-caa-danger", bg: "bg-caa-danger/8",  tab: "jobs"      },
           ].filter((i) => i.count > 0);
           return (
             <div className="caa-card p-4">
@@ -481,9 +517,10 @@ function DashboardTab({ jobs, applications, isExpired, navigate }: any) {
             </div>
           );
         })()}
-      </div>
+      </AnimatedSection>
 
       {/* Charts grid — printable */}
+      <AnimatedSection delay={160}>
       <div ref={printRef} className="grid grid-cols-1 md:grid-cols-2 gap-5">
         <div className="caa-card p-4">
           <h3 className="text-xs font-semibold uppercase tracking-widest text-caa-navy mb-4">Applications by Status</h3>
@@ -525,6 +562,7 @@ function DashboardTab({ jobs, applications, isExpired, navigate }: any) {
           </ResponsiveContainer>
         </div>
       </div>
+      </AnimatedSection>
     </div>
   );
 }
@@ -1497,40 +1535,312 @@ function AppDetailModal({ app, job, cv, criteria, canShortlist, onClose, onUpdat
   );
 }
 
+// ─── Site Analytics ───────────────────────────────────────────────────────────
+
+function AnalyticsTab({ analyticsEvents }: { analyticsEvents: AnalyticsEvent[] }) {
+  const now = Date.now();
+  const DAY = 86_400_000;
+  const last7  = analyticsEvents.filter((e) => e.ts > now - 7  * DAY);
+  const last30 = analyticsEvents.filter((e) => e.ts > now - 30 * DAY);
+
+  const pageViews7   = last7.filter((e) => e.type === "page_view").length;
+  const jobViews7    = last7.filter((e) => e.type === "job_view").length;
+  const applyClicks7 = last7.filter((e) => e.type === "apply_click").length;
+  const searches7    = last7.filter((e) => e.type === "search").length;
+
+  const dailyTrend = Array.from({ length: 7 }, (_, i) => {
+    const dayStart = now - (6 - i) * DAY;
+    const dayEnd   = dayStart + DAY;
+    const label    = new Date(dayStart).toLocaleDateString("en-UG", { weekday: "short" });
+    return {
+      day:   label,
+      views: last30.filter((e) => e.ts >= dayStart && e.ts < dayEnd && e.type === "page_view").length,
+      jobs:  last30.filter((e) => e.ts >= dayStart && e.ts < dayEnd && e.type === "job_view").length,
+    };
+  });
+
+  const jobViewCounts = last30.filter((e) => e.type === "job_view" && e.jobTitle)
+    .reduce((acc: Record<string, { title: string; count: number }>, e) => {
+      const k = String(e.jobId);
+      acc[k] = { title: e.jobTitle!, count: (acc[k]?.count ?? 0) + 1 };
+      return acc;
+    }, {});
+  const topJobs = Object.values(jobViewCounts).sort((a, b) => b.count - a.count).slice(0, 5);
+
+  const searchCounts = last30.filter((e) => e.type === "search" && e.query)
+    .reduce((acc: Record<string, number>, e) => { acc[e.query!] = (acc[e.query!] ?? 0) + 1; return acc; }, {});
+  const topSearches = Object.entries(searchCounts).sort(([, a], [, b]) => b - a).slice(0, 8);
+
+  const recent = [...last30].sort((a, b) => b.ts - a.ts).slice(0, 15);
+  const eventLabel: Record<string, string> = { page_view: "Page View", job_view: "Job Viewed", apply_click: "Apply Click", search: "Search", save_job: "Saved Job" };
+  const eventColor: Record<string, string> = { page_view: "text-caa-muted", job_view: "text-caa-navy", apply_click: "text-caa-success", search: "text-blue-500", save_job: "text-caa-warning" };
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="font-bold text-xl text-caa-body">Site Analytics</h1>
+        <p className="text-xs text-caa-muted mt-0.5">Visitor activity on the public careers portal — last 30 days.</p>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {[
+          { Icon: Eye,          label: "Page Views (7d)",    n: pageViews7,   color: "text-caa-navy"   },
+          { Icon: Briefcase,    label: "Job Views (7d)",     n: jobViews7,    color: "text-caa-navy-2" },
+          { Icon: CheckCircle2, label: "Apply Clicks (7d)",  n: applyClicks7, color: "text-caa-success"},
+          { Icon: Filter,       label: "Searches (7d)",      n: searches7,    color: "text-purple-600" },
+        ].map((s) => (
+          <div key={s.label} className="caa-card p-4">
+            <s.Icon className="h-5 w-5 text-caa-navy" />
+            <p className="text-[11px] text-caa-muted mt-3">{s.label}</p>
+            <p className={`font-bold text-3xl mt-1 ${s.color}`}>{s.n}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="caa-card p-4">
+        <h3 className="text-xs font-semibold uppercase tracking-widest text-caa-navy mb-4">Daily Visits — Last 7 Days</h3>
+        <ResponsiveContainer width="100%" height={180}>
+          <BarChart data={dailyTrend}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+            <XAxis dataKey="day" tick={{ fontSize: 11 }} />
+            <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
+            <Tooltip />
+            <Bar dataKey="views" name="Page Views" fill="#0d2454" radius={[3, 3, 0, 0]} />
+            <Bar dataKey="jobs"  name="Job Views"  fill="#1565C0" radius={[3, 3, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <div className="caa-card p-4">
+          <h3 className="text-xs font-semibold uppercase tracking-widest text-caa-navy mb-3">Most Viewed Jobs (30d)</h3>
+          {topJobs.length === 0 ? <p className="text-xs text-caa-muted">No data yet.</p> : (
+            <div className="space-y-3">
+              {topJobs.map((j, i) => (
+                <div key={j.title} className="flex items-center gap-3">
+                  <span className="text-[11px] font-bold text-caa-muted w-5">{i + 1}</span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-medium text-caa-body truncate">{j.title}</p>
+                    <div className="mt-1 h-1.5 bg-caa-surface rounded-full overflow-hidden">
+                      <div className="h-full bg-caa-navy rounded-full transition-all duration-700" style={{ width: `${Math.round((j.count / topJobs[0].count) * 100)}%` }} />
+                    </div>
+                  </div>
+                  <span className="text-xs font-bold text-caa-navy shrink-0">{j.count}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="caa-card p-4">
+          <h3 className="text-xs font-semibold uppercase tracking-widest text-caa-navy mb-3">Top Searches (30d)</h3>
+          {topSearches.length === 0 ? <p className="text-xs text-caa-muted">No searches yet.</p> : (
+            <div className="flex flex-wrap gap-2">
+              {topSearches.map(([query, count]) => (
+                <span key={query} className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-caa-navy/8 text-caa-navy rounded-full text-xs font-semibold">
+                  {query} <span className="text-caa-muted font-normal">×{count}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="caa-card p-4">
+        <h3 className="text-xs font-semibold uppercase tracking-widest text-caa-navy mb-3">Recent Activity</h3>
+        {recent.length === 0 ? <p className="text-xs text-caa-muted">No events recorded yet.</p> : (
+          <div className="divide-y divide-caa-border">
+            {recent.map((e, i) => (
+              <div key={i} className="flex items-center gap-3 py-1.5 text-xs">
+                <span className="text-caa-muted shrink-0 w-20 tabular-nums">{new Date(e.ts).toLocaleTimeString("en-UG", { hour: "2-digit", minute: "2-digit" })}</span>
+                <span className={`font-semibold shrink-0 w-24 ${eventColor[e.type] ?? "text-caa-muted"}`}>{eventLabel[e.type] ?? e.type}</span>
+                <span className="text-caa-body truncate">{e.jobTitle ?? e.query ?? "—"}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ─── Interns (CGPA) ───────────────────────────────────────────────────────────
 
-function InternsTab({ applications, jobs, actor }: any) {
+function InternsTab({ applications, jobs, actor, updateStatus, bulkUpdateStatus, canShortlist, logAction }: any) {
   const interns = [...applications]
     .filter((a: Application) => a.cgpa !== undefined)
     .sort((a: Application, b: Application) => (b.cgpa ?? 0) - (a.cgpa ?? 0));
 
+  const [cgpaThreshold, setCgpaThreshold] = useState(3.8);
+  const [screeningPreview, setScreeningPreview] = useState<{ pass: Application[]; fail: Application[] } | null>(null);
+  const [isProcessing, setIsProcessing] = useState(false);
+
   const cgpaColor = (g: number) =>
     g >= 4.5 ? "text-caa-success" : g >= 3.5 ? "text-caa-navy" : g >= 3.0 ? "text-caa-warning" : "text-caa-danger";
 
+  const runAutoScreen = () => {
+    const eligible = interns.filter((a: Application) => a.status === "Pending" || a.status === "Under Review");
+    setScreeningPreview({
+      pass: eligible.filter((a: Application) => (a.cgpa ?? 0) >= cgpaThreshold),
+      fail: eligible.filter((a: Application) => (a.cgpa ?? 0) < cgpaThreshold),
+    });
+  };
+
+  const confirmAutoScreen = () => {
+    if (!screeningPreview) return;
+    setIsProcessing(true);
+    setTimeout(() => {
+      bulkUpdateStatus([
+        ...screeningPreview.pass.map((a: Application) => ({ id: a.id, status: "Shortlisted" as const })),
+        ...screeningPreview.fail.map((a: Application) => ({ id: a.id, status: "Declined" as const })),
+      ]);
+      logAction(`Auto-screened ${screeningPreview.pass.length + screeningPreview.fail.length} intern(s) — CGPA ≥ ${cgpaThreshold.toFixed(1)}`);
+      setScreeningPreview(null);
+      setIsProcessing(false);
+    }, 0);
+  };
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div><h1 className="font-bold text-xl text-caa-body">Interns (CGPA)</h1><p className="text-xs text-caa-muted mt-0.5">Ranked by CGPA — highest first</p></div>
-        <button onClick={() => downloadInternsReport(interns, jobs, actor)} className="inline-flex items-center gap-2 px-3 py-1.5 text-sm bg-caa-navy text-white rounded-md"><FileDown className="h-4 w-4" /> Export PDF</button>
+      <div className="flex items-start justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="font-bold text-xl text-caa-body">Interns (CGPA)</h1>
+          <p className="text-xs text-caa-muted mt-0.5">Ranked by CGPA — highest first</p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          {canShortlist && (
+            <div className="flex items-center gap-2 bg-caa-surface border border-caa-border rounded-lg px-3 py-2">
+              <label className="text-xs text-caa-muted whitespace-nowrap">Auto-screen CGPA ≥</label>
+              <input
+                type="number" min={0} max={5} step={0.1}
+                value={cgpaThreshold}
+                onChange={(e) => setCgpaThreshold(parseFloat(e.target.value) || 0)}
+                className="w-14 text-xs font-semibold text-caa-body border border-caa-border rounded px-1.5 py-1 text-center focus:outline-none focus:border-caa-navy"
+              />
+              <button
+                onClick={runAutoScreen}
+                className="px-3 py-1.5 text-xs font-semibold bg-caa-navy text-white rounded-md hover:bg-caa-navy-2 inline-flex items-center gap-1.5"
+              >
+                <Zap className="h-3.5 w-3.5" /> Run Auto-Screen
+              </button>
+            </div>
+          )}
+          <button
+            onClick={() => downloadInternsReport(interns, jobs, actor)}
+            className="inline-flex items-center gap-2 px-3 py-1.5 text-sm bg-caa-surface border border-caa-border text-caa-body rounded-md"
+          >
+            <FileDown className="h-4 w-4" /> Export PDF
+          </button>
+        </div>
       </div>
+
+      {screeningPreview && (
+        <div className="caa-card p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <Zap className="h-4 w-4 text-caa-navy" />
+            <p className="font-semibold text-sm text-caa-body">Auto-Screen Preview — CGPA ≥ {cgpaThreshold.toFixed(1)}</p>
+          </div>
+          {(screeningPreview.pass.length + screeningPreview.fail.length) === 0 ? (
+            <p className="text-xs text-caa-muted">No eligible applicants (Pending or Under Review) to screen.</p>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-md bg-caa-success/5 border border-caa-success/20 p-3">
+                  <p className="font-semibold text-caa-success text-xs mb-2">Will be Shortlisted ({screeningPreview.pass.length})</p>
+                  {screeningPreview.pass.length === 0
+                    ? <p className="text-xs text-caa-muted italic">None meet the threshold</p>
+                    : screeningPreview.pass.map((a: Application) => (
+                        <p key={a.id} className="text-xs text-caa-body">{a.candidateName} <span className="text-caa-muted">— {a.cgpa?.toFixed(1)}</span></p>
+                      ))}
+                </div>
+                <div className="rounded-md bg-caa-danger/5 border border-caa-danger/20 p-3">
+                  <p className="font-semibold text-caa-danger text-xs mb-2">Will be Declined ({screeningPreview.fail.length})</p>
+                  {screeningPreview.fail.length === 0
+                    ? <p className="text-xs text-caa-muted italic">None below the threshold</p>
+                    : screeningPreview.fail.map((a: Application) => (
+                        <p key={a.id} className="text-xs text-caa-body">{a.candidateName} <span className="text-caa-muted">— {a.cgpa?.toFixed(1)}</span></p>
+                      ))}
+                </div>
+              </div>
+              <div className="flex gap-2 pt-1">
+                <button
+                  onClick={confirmAutoScreen}
+                  disabled={isProcessing}
+                  className="px-4 py-1.5 text-xs font-semibold bg-caa-navy text-white rounded-md hover:bg-caa-navy-2 disabled:opacity-60"
+                >
+                  {isProcessing ? "Processing…" : "Confirm & Apply"}
+                </button>
+                <button
+                  onClick={() => setScreeningPreview(null)}
+                  className="px-4 py-1.5 text-xs font-semibold border border-caa-border rounded-md text-caa-muted hover:text-caa-body"
+                >
+                  Cancel
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
       <div className="caa-card overflow-x-auto">
-        <table className="w-full min-w-[640px] text-sm">
+        <table className="w-full min-w-[700px] text-sm">
           <thead className="bg-caa-surface text-xs text-caa-muted">
-            <tr><th className="text-left p-3">Rank</th><th className="text-left p-3">Candidate</th><th className="text-left p-3">Position</th><th className="text-left p-3">University</th><th className="text-left p-3">CGPA</th><th className="text-left p-3">Status</th><th className="text-left p-3">Date</th></tr>
+            <tr>
+              <th className="text-left p-3">Rank</th>
+              <th className="text-left p-3">Candidate</th>
+              <th className="text-left p-3">Position</th>
+              <th className="text-left p-3">University</th>
+              <th className="text-left p-3">CGPA</th>
+              <th className="text-left p-3">Status</th>
+              <th className="text-left p-3">Date</th>
+              {canShortlist && <th className="text-right p-3">Actions</th>}
+            </tr>
           </thead>
           <tbody className="divide-y divide-caa-border">
             {interns.map((a: Application, i: number) => (
               <tr key={a.id}>
-                <td className="p-3"><span className={`inline-flex items-center justify-center h-6 w-6 rounded-full text-[11px] font-bold ${i === 0 ? "bg-yellow-100 text-yellow-700" : i === 1 ? "bg-gray-100 text-gray-600" : i === 2 ? "bg-orange-100 text-orange-600" : "bg-caa-surface text-caa-muted"}`}>{i + 1}</span></td>
-                <td className="p-3"><p className="font-medium text-caa-body">{a.candidateName ?? "—"}</p><p className="text-[11px] text-caa-muted">{a.candidateEmail ?? "—"}</p></td>
+                <td className="p-3">
+                  <span className={`inline-flex items-center justify-center h-6 w-6 rounded-full text-[11px] font-bold ${i === 0 ? "bg-yellow-100 text-yellow-700" : i === 1 ? "bg-gray-100 text-gray-600" : i === 2 ? "bg-orange-100 text-orange-600" : "bg-caa-surface text-caa-muted"}`}>
+                    {i + 1}
+                  </span>
+                </td>
+                <td className="p-3">
+                  <p className="font-medium text-caa-body">{a.candidateName ?? "—"}</p>
+                  <p className="text-[11px] text-caa-muted">{a.candidateEmail ?? "—"}</p>
+                </td>
                 <td className="p-3 text-xs text-caa-muted">{a.title}</td>
                 <td className="p-3 text-xs">{a.university ?? "—"}</td>
-                <td className="p-3"><span className={`font-bold text-base ${cgpaColor(a.cgpa ?? 0)}`}>{a.cgpa?.toFixed(1) ?? "—"}</span><span className="text-[10px] text-caa-muted ml-1">/ 5.0</span></td>
-                <td className="p-3"><span className="text-[11px] px-2 py-0.5 rounded-full bg-caa-surface border border-caa-border">{a.status}</span></td>
+                <td className="p-3">
+                  <span className={`font-bold text-base ${cgpaColor(a.cgpa ?? 0)}`}>{a.cgpa?.toFixed(1) ?? "—"}</span>
+                  <span className="text-[10px] text-caa-muted ml-1">/ 5.0</span>
+                </td>
+                <td className="p-3">
+                  <span className="text-[11px] px-2 py-0.5 rounded-full font-semibold" style={{ background: (STATUS_COLORS[a.status] ?? "#999") + "20", color: STATUS_COLORS[a.status] ?? "#999" }}>
+                    {a.status}
+                  </span>
+                </td>
                 <td className="p-3 text-xs text-caa-muted">{a.date}</td>
+                {canShortlist && (
+                  <td className="p-3 text-right">
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        disabled={a.status === "Shortlisted"}
+                        onClick={() => { updateStatus(a.id, "Shortlisted", a.candidateEmail, ""); logAction("Shortlisted intern", a.candidateName); }}
+                        className="text-[11px] px-2.5 py-1 rounded-md bg-caa-success/10 text-caa-success hover:bg-caa-success/20 font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                      >Shortlist</button>
+                      <button
+                        disabled={a.status === "Declined"}
+                        onClick={() => { updateStatus(a.id, "Declined", a.candidateEmail, ""); logAction("Declined intern", a.candidateName); }}
+                        className="text-[11px] px-2.5 py-1 rounded-md bg-caa-danger/10 text-caa-danger hover:bg-caa-danger/20 font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                      >Decline</button>
+                    </div>
+                  </td>
+                )}
               </tr>
             ))}
-            {interns.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-xs text-caa-muted">No intern applications on record.</td></tr>}
+            {interns.length === 0 && (
+              <tr><td colSpan={canShortlist ? 8 : 7} className="p-6 text-center text-xs text-caa-muted">No intern applications on record.</td></tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -1577,19 +1887,61 @@ function StaffTab({ actor, logAction }: any) {
 
 // ─── Reports ──────────────────────────────────────────────────────────────────
 
-function ReportsTab({ jobs, applications, audit, actor }: any) {
+function ReportsTab({ jobs, applications, audit, actor, cvStore }: any) {
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
+
+  const rangeApps = (apps: Application[]) => {
+    if (!fromDate && !toDate) return apps;
+    return apps.filter((a: Application) => {
+      const d = new Date(a.date);
+      if (fromDate && d < new Date(fromDate)) return false;
+      if (toDate && d > new Date(toDate)) return false;
+      return true;
+    });
+  };
+
   const internApps = applications.filter((a: Application) => a.cgpa !== undefined);
+  const filteredApps = rangeApps(applications);
+
   const reports = [
-    { title: "Vacancies Report",       desc: `${jobs.length} job listings`,                                     Icon: Briefcase,     action: () => downloadJobsReport(jobs, actor) },
-    { title: "Applications Report",    desc: `${applications.length} applications across all vacancies`,        Icon: FileText,      action: () => downloadApplicationsReport(applications, jobs, actor) },
-    { title: "Department Summary",     desc: "Applications and shortlisted counts by department",               Icon: TrendingUp,    action: () => downloadDepartmentSummary(jobs, applications, actor) },
-    { title: "Intern CGPA Ranking",    desc: `${internApps.length} intern applications ranked by CGPA`,        Icon: GraduationCap, action: () => downloadInternsReport(internApps, jobs, actor) },
-    { title: "Internal Staff Register",desc: `${STAFF_DATA.length} CAA staff records`,                          Icon: Users,         action: () => downloadStaffReport(STAFF_DATA, actor) },
-    { title: "Audit Log",              desc: `${audit.length} recorded admin actions`,                          Icon: ClipboardList,  action: () => downloadAuditLog(audit, actor) },
+    { title: "Vacancies Report",             desc: `${jobs.length} job listings`,                                                   Icon: Briefcase,     action: () => downloadJobsReport(jobs, actor) },
+    { title: "Applications Report",          desc: `${filteredApps.length} applications${fromDate || toDate ? " (filtered)" : ""}`, Icon: FileText,      action: () => downloadApplicationsReport(filteredApps, jobs, actor) },
+    { title: "Department Summary",           desc: "Applications and shortlisted counts by department",                             Icon: TrendingUp,    action: () => downloadDepartmentSummary(jobs, filteredApps, actor) },
+    { title: "Intern CGPA Ranking",          desc: `${internApps.length} intern applications ranked by CGPA`,                      Icon: GraduationCap, action: () => downloadInternsReport(internApps, jobs, actor) },
+    { title: "Internal Staff Register",      desc: `${STAFF_DATA.length} CAA staff records`,                                       Icon: Users,         action: () => downloadStaffReport(STAFF_DATA, actor) },
+    { title: "Audit Log",                    desc: `${audit.length} recorded admin actions`,                                       Icon: ClipboardList, action: () => downloadAuditLog(audit, actor) },
+    { title: "Time-to-Hire Report",          desc: "Average days from application to offer, per vacancy",                          Icon: TrendingUp,    action: () => downloadTimeToHireReport(filteredApps, jobs, actor) },
+    { title: "Diversity Summary",            desc: "Gender breakdown of applicants based on CV data",                              Icon: Users,         action: () => downloadDiversityReport(filteredApps, cvStore, actor) },
+    { title: "Screening Pass Rate",          desc: "Shortlist conversion rate per vacancy",                                        Icon: FileSearch,    action: () => downloadScreeningPassRateReport(filteredApps, jobs, actor) },
+    { title: "Applicants per Closing Date",  desc: "Application volume grouped by vacancy deadline",                               Icon: Archive,       action: () => downloadApplicantsPerClosingDateReport(filteredApps, jobs, actor, fromDate, toDate) },
   ];
+
   return (
     <div className="space-y-4">
       <div><h1 className="font-bold text-xl text-caa-body">Reports & Exports</h1><p className="text-xs text-caa-muted mt-0.5">PDFs styled to the UCAA letterhead standard.</p></div>
+
+      {/* Date-range filter */}
+      <div className="caa-card p-4 flex flex-wrap items-end gap-4">
+        <p className="text-[11px] font-semibold uppercase tracking-widest text-caa-navy w-full -mb-1">Filter applications by date range</p>
+        <div className="flex-1 min-w-[160px]">
+          <label className="block text-xs text-caa-muted mb-1">From</label>
+          <input type="date" className={fi} value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+        </div>
+        <div className="flex-1 min-w-[160px]">
+          <label className="block text-xs text-caa-muted mb-1">To</label>
+          <input type="date" className={fi} value={toDate} onChange={(e) => setToDate(e.target.value)} />
+        </div>
+        {(fromDate || toDate) && (
+          <button onClick={() => { setFromDate(""); setToDate(""); }} className="px-3 py-1.5 text-xs border border-caa-border rounded-md text-caa-muted hover:border-caa-navy">
+            Clear filter
+          </button>
+        )}
+        {(fromDate || toDate) && (
+          <p className="text-[11px] text-caa-navy w-full -mt-1">{filteredApps.length} of {applications.length} applications match this range.</p>
+        )}
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {reports.map((r) => (
           <div key={r.title} className="caa-card p-4 flex flex-col gap-3">
@@ -1610,12 +1962,17 @@ function ReportsTab({ jobs, applications, audit, actor }: any) {
 function CriteriaTab({ jobs, criteria, saveCriteria, logAction }: { jobs: Job[]; criteria: JobCriteria[]; saveCriteria: (c: JobCriteria) => void; logAction: any }) {
   const [selectedJobId, setSelectedJobId] = useState<number>(jobs[0]?.id ?? 0);
   const existing = criteria.find((c) => c.jobId === selectedJobId);
+  const [copyFromId, setCopyFromId] = useState<number>(jobs[1]?.id ?? jobs[0]?.id ?? 0);
+  const [uni, setUni] = useState("");
 
   const blankDraft = (): Omit<JobCriteria, "jobId"> => ({
     minCgpa: undefined,
     requiredKeywords: [],
     notes: "",
     screeningQuestions: [],
+    minExperienceYears: undefined,
+    requiredQualLevel: undefined,
+    disqualifyingUniversities: [],
   });
 
   const fromExisting = (e: JobCriteria | undefined): Omit<JobCriteria, "jobId"> => ({
@@ -1623,6 +1980,9 @@ function CriteriaTab({ jobs, criteria, saveCriteria, logAction }: { jobs: Job[];
     requiredKeywords: e?.requiredKeywords ?? [],
     notes: e?.notes ?? "",
     screeningQuestions: e?.screeningQuestions ?? [],
+    minExperienceYears: e?.minExperienceYears,
+    requiredQualLevel: e?.requiredQualLevel,
+    disqualifyingUniversities: e?.disqualifyingUniversities ?? [],
   });
 
   const [draft, setDraft] = useState<Omit<JobCriteria, "jobId">>(fromExisting(existing));
@@ -1642,6 +2002,12 @@ function CriteriaTab({ jobs, criteria, saveCriteria, logAction }: { jobs: Job[];
 
   const addKw = () => { if (kw.trim()) { setDraft((d) => ({ ...d, requiredKeywords: [...d.requiredKeywords, kw.trim()] })); setKw(""); } };
   const removeKw = (k: string) => setDraft((d) => ({ ...d, requiredKeywords: d.requiredKeywords.filter((x) => x !== k) }));
+  const addUni = () => { if (uni.trim()) { setDraft((d) => ({ ...d, disqualifyingUniversities: [...(d.disqualifyingUniversities ?? []), uni.trim()] })); setUni(""); } };
+  const removeUni = (u: string) => setDraft((d) => ({ ...d, disqualifyingUniversities: (d.disqualifyingUniversities ?? []).filter((x) => x !== u) }));
+  const copyFrom = () => {
+    const src = criteria.find((c) => c.jobId === copyFromId);
+    if (src) { setDraft(fromExisting(src)); setSaved(false); }
+  };
 
   const addQuestion = () => {
     if (!qText.trim()) return;
@@ -1688,12 +2054,30 @@ function CriteriaTab({ jobs, criteria, saveCriteria, logAction }: { jobs: Job[];
         </select>
       </Field>
 
+      {/* Copy from another job */}
+      <div className="flex items-center gap-2 flex-wrap bg-caa-surface border border-caa-border rounded-lg px-3 py-2.5">
+        <span className="text-[11px] text-caa-muted shrink-0">Copy criteria from:</span>
+        <select className={`${fi} flex-1 min-w-0`} value={copyFromId} onChange={(e) => setCopyFromId(Number(e.target.value))}>
+          {jobs.filter((j) => j.id !== selectedJobId).map((j) => <option key={j.id} value={j.id}>{j.title}</option>)}
+        </select>
+        <button onClick={copyFrom} className="shrink-0 px-3 py-1.5 text-xs font-semibold bg-caa-navy text-white rounded-md">Copy</button>
+      </div>
+
       <div className="caa-card p-4 space-y-5">
 
         {/* Basic filters */}
         <Section title="Basic filters">
           <Field label="Minimum CGPA (internship / graduate roles — leave blank if N/A)">
             <input type="number" min={0} max={5} step={0.1} className={fi} value={draft.minCgpa ?? ""} onChange={(e) => setDraft((d) => ({ ...d, minCgpa: e.target.value ? parseFloat(e.target.value) : undefined }))} placeholder="e.g. 3.5" />
+          </Field>
+          <Field label="Minimum experience required (years — leave blank to use job's default)">
+            <input type="number" min={0} max={30} className={fi} value={draft.minExperienceYears ?? ""} onChange={(e) => setDraft((d) => ({ ...d, minExperienceYears: e.target.value ? parseInt(e.target.value) : undefined }))} placeholder="e.g. 3" />
+          </Field>
+          <Field label="Required qualification level override (leave blank to use job's default)">
+            <select className={fi} value={draft.requiredQualLevel ?? ""} onChange={(e) => setDraft((d) => ({ ...d, requiredQualLevel: (e.target.value as QualLevel) || undefined }))}>
+              <option value="">— Use job's requirement —</option>
+              {QUAL_LEVELS.map((q) => <option key={q} value={q}>{q}</option>)}
+            </select>
           </Field>
           <div>
             <label className="block text-xs font-medium text-caa-body mb-1">Required keywords (CV must contain all of these)</label>
@@ -1708,6 +2092,21 @@ function CriteriaTab({ jobs, criteria, saveCriteria, logAction }: { jobs: Job[];
                 </span>
               ))}
               {draft.requiredKeywords.length === 0 && <span className="text-[11px] text-caa-muted">None added</span>}
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-caa-body mb-1">Disqualifying universities (applicants from these institutions are auto-excluded)</label>
+            <div className="flex gap-2 mb-2">
+              <input className={`${fi} flex-1`} value={uni} onChange={(e) => setUni(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addUni())} placeholder="Institution name…" />
+              <button onClick={addUni} className="px-3 py-1.5 bg-caa-danger text-white text-xs rounded-md">Add</button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(draft.disqualifyingUniversities ?? []).map((u) => (
+                <span key={u} className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-caa-danger/10 text-caa-danger">
+                  {u} <button onClick={() => removeUni(u)} className="text-caa-danger/60 hover:text-caa-danger">×</button>
+                </span>
+              ))}
+              {(draft.disqualifyingUniversities ?? []).length === 0 && <span className="text-[11px] text-caa-muted">None added</span>}
             </div>
           </div>
         </Section>
@@ -1849,25 +2248,57 @@ function AuditTab({ audit, actor }: { audit: AuditEntry[]; actor: string }) {
 function SettingsTab({ settings, updateSettings, logAction }: { settings: AdminSettings; updateSettings: (p: Partial<AdminSettings>) => void; logAction: any }) {
   const [draft, setDraft] = useState<AdminSettings>({ ...settings });
   const [saved, setSaved] = useState(false);
+  const upd = (p: Partial<AdminSettings>) => setDraft((d) => ({ ...d, ...p }));
+  const updTpl = (k: keyof AdminSettings["notifTemplates"], v: string) =>
+    setDraft((d) => ({ ...d, notifTemplates: { ...d.notifTemplates, [k]: v } }));
   const save = () => { updateSettings(draft); logAction("Updated portal settings"); setSaved(true); setTimeout(() => setSaved(false), 2500); };
+
   return (
-    <div className="space-y-5 max-w-xl">
+    <div className="space-y-5 max-w-2xl">
       <div><h1 className="font-bold text-xl text-caa-body">Settings</h1><p className="text-xs text-caa-muted mt-0.5">Portal-wide configuration.</p></div>
-      <div className="caa-card p-5 space-y-4">
+
+      <div className="caa-card p-5 space-y-5">
         <Section title="Organisation">
-          <Field label="Organisation name"><input className={fi} value={draft.orgName} onChange={(e) => setDraft({ ...draft, orgName: e.target.value })} /></Field>
+          <Field label="Organisation name">
+            <input className={fi} value={draft.orgName} onChange={(e) => upd({ orgName: e.target.value })} />
+          </Field>
+          <Field label="Email sender name (shown in notification emails)">
+            <input className={fi} value={draft.emailSenderName} onChange={(e) => upd({ emailSenderName: e.target.value })} placeholder="e.g. CAA HR Team" />
+          </Field>
         </Section>
+
         <Section title="Recruitment rules">
-          <Field label="Minimum applicant age"><input type="number" min={16} max={60} className={fi} value={draft.minAgeThreshold} onChange={(e) => setDraft({ ...draft, minAgeThreshold: parseInt(e.target.value) || 18 })} /></Field>
-          <div className="flex items-start gap-3 mt-2">
-            <input id="extInt" type="checkbox" checked={draft.allowExternalInternalJobs} onChange={(e) => setDraft({ ...draft, allowExternalInternalJobs: e.target.checked })} />
+          <Field label="Minimum applicant age">
+            <input type="number" min={16} max={60} className={fi} value={draft.minAgeThreshold} onChange={(e) => upd({ minAgeThreshold: parseInt(e.target.value) || 18 })} />
+          </Field>
+          <Field label="Closing-soon alert threshold (days before deadline)">
+            <input type="number" min={1} max={30} className={fi} value={draft.closingSoonDays} onChange={(e) => upd({ closingSoonDays: parseInt(e.target.value) || 7 })} />
+          </Field>
+          <Field label="Max active applications per candidate (0 = unlimited)">
+            <input type="number" min={0} max={20} className={fi} value={draft.maxApplicationsPerCandidate} onChange={(e) => upd({ maxApplicationsPerCandidate: parseInt(e.target.value) || 0 })} />
+          </Field>
+          <div className="flex items-start gap-3 mt-1">
+            <input id="extInt" type="checkbox" checked={draft.allowExternalInternalJobs} onChange={(e) => upd({ allowExternalInternalJobs: e.target.checked })} className="mt-0.5" />
             <label htmlFor="extInt" className="text-sm leading-tight">Allow external applicants to see internal-only job listings</label>
           </div>
         </Section>
+
         <Section title="Session">
-          <Field label="Auto-logout after inactivity (minutes)"><input type="number" min={1} max={120} className={fi} value={draft.sessionTimeoutMinutes} onChange={(e) => setDraft({ ...draft, sessionTimeoutMinutes: parseInt(e.target.value) || 15 })} /></Field>
+          <Field label="Auto-logout after inactivity (minutes)">
+            <input type="number" min={1} max={120} className={fi} value={draft.sessionTimeoutMinutes} onChange={(e) => upd({ sessionTimeoutMinutes: parseInt(e.target.value) || 15 })} />
+          </Field>
+        </Section>
+
+        <Section title="Notification message templates">
+          <p className="text-[11px] text-caa-muted -mt-1 mb-2">Use <code className="bg-caa-surface px-1 rounded">{"{name}"}</code> for candidate name and <code className="bg-caa-surface px-1 rounded">{"{role}"}</code> for job title.</p>
+          {(["shortlist", "decline", "interview", "offer"] as const).map((key) => (
+            <Field key={key} label={key === "shortlist" ? "Shortlisted" : key === "decline" ? "Declined" : key === "interview" ? "Interview invite" : "Job offer"}>
+              <textarea rows={3} className={`${fi} resize-none`} value={draft.notifTemplates[key]} onChange={(e) => updTpl(key, e.target.value)} />
+            </Field>
+          ))}
         </Section>
       </div>
+
       <div className="flex items-center gap-3">
         <button onClick={save} className="px-4 py-2 bg-caa-navy text-white text-sm font-semibold rounded-md">Save</button>
         <button onClick={() => setDraft({ ...settings })} className="px-4 py-2 border border-caa-border text-sm rounded-md inline-flex items-center gap-1.5"><RefreshCw className="h-3.5 w-3.5" /> Reset</button>
@@ -1880,21 +2311,23 @@ function SettingsTab({ settings, updateSettings, logAction }: { settings: AdminS
 // ─── Permissions ──────────────────────────────────────────────────────────────
 
 const PERM_FIELDS: { key: keyof PermissionOverride; label: string }[] = [
-  { key: "canViewApplications", label: "View Applications & CVs" },
-  { key: "canShortlist",        label: "Shortlist / Decline Candidates" },
-  { key: "canManageJobs",       label: "Manage Job Listings" },
-  { key: "canManageCriteria",   label: "Set Screening Criteria" },
-  { key: "canViewStaff",        label: "View Internal Staff" },
-  { key: "canExport",           label: "Export Reports (PDF)" },
-  { key: "canViewAudit",        label: "View Audit Log" },
-  { key: "canManageSettings",   label: "Manage Portal Settings" },
-  { key: "canGrantPermissions", label: "Grant Permissions (super only)" },
+  { key: "canViewApplications",  label: "View Applications & CVs" },
+  { key: "canShortlist",         label: "Shortlist / Decline Candidates" },
+  { key: "canScreenInterns",     label: "Screen Intern Applications (CGPA auto-screen)" },
+  { key: "canSendNotifications", label: "Send Candidate Notifications" },
+  { key: "canManageJobs",        label: "Manage Job Listings" },
+  { key: "canManageCriteria",    label: "Set Screening Criteria" },
+  { key: "canViewStaff",         label: "View Internal Staff" },
+  { key: "canExport",            label: "Export Reports (PDF)" },
+  { key: "canViewAudit",         label: "View Audit Log" },
+  { key: "canManageSettings",    label: "Manage Portal Settings" },
+  { key: "canGrantPermissions",  label: "Grant Permissions (super only)" },
 ];
 
 const ROLE_DEFAULTS_PERMS: Record<AdminRole, Partial<PermissionOverride>> = {
-  super: { canViewApplications: true, canShortlist: true, canManageJobs: true, canManageCriteria: true, canViewStaff: true, canExport: true, canViewAudit: true, canManageSettings: true, canGrantPermissions: true },
-  hr: { canViewApplications: true, canShortlist: true, canManageJobs: true, canManageCriteria: true, canViewStaff: true, canExport: true, canViewAudit: false, canManageSettings: false, canGrantPermissions: false },
-  recruiter: { canViewApplications: true, canShortlist: true, canManageJobs: false, canManageCriteria: true, canViewStaff: false, canExport: false, canViewAudit: false, canManageSettings: false, canGrantPermissions: false },
+  super:     { canViewApplications: true,  canShortlist: true,  canScreenInterns: true,  canSendNotifications: true,  canManageJobs: true,  canManageCriteria: true,  canViewStaff: true,  canExport: true,  canViewAudit: true,  canManageSettings: true,  canGrantPermissions: true  },
+  hr:        { canViewApplications: true,  canShortlist: true,  canScreenInterns: true,  canSendNotifications: true,  canManageJobs: true,  canManageCriteria: true,  canViewStaff: true,  canExport: true,  canViewAudit: false, canManageSettings: false, canGrantPermissions: false },
+  recruiter: { canViewApplications: true,  canShortlist: true,  canScreenInterns: false, canSendNotifications: false, canManageJobs: false, canManageCriteria: true,  canViewStaff: false, canExport: false, canViewAudit: false, canManageSettings: false, canGrantPermissions: false },
 };
 
 function PermissionsTab({ overrides, save, logAction }: { overrides: PermissionOverride[]; save: (p: PermissionOverride) => void; logAction: any }) {

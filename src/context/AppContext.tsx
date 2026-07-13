@@ -8,7 +8,16 @@ export type ApplicationStatus = "Pending" | "Under Review" | "Shortlisted" | "In
 export const APPLICATION_STATUSES: ApplicationStatus[] = ["Pending", "Under Review", "Shortlisted", "Interview", "Offered", "Declined"];
 export type AdminRole = "super" | "hr" | "recruiter";
 export type AuditEntry = { id: number; at: string; actor: string; role: string; action: string; target?: string };
-export type AdminSettings = { minAgeThreshold: number; allowExternalInternalJobs: boolean; orgName: string; sessionTimeoutMinutes: number };
+export type AdminSettings = {
+  minAgeThreshold: number;
+  allowExternalInternalJobs: boolean;
+  orgName: string;
+  sessionTimeoutMinutes: number;
+  emailSenderName: string;
+  closingSoonDays: number;
+  maxApplicationsPerCandidate: number;
+  notifTemplates: { shortlist: string; decline: string; interview: string; offer: string };
+};
 
 // ─── New feature types ────────────────────────────────────────────────────────
 
@@ -20,6 +29,14 @@ export type Notification = {
   read: boolean;
   at: string;
   type: "shortlisted" | "declined" | "interview" | "offered" | "info";
+};
+
+export type AnalyticsEvent = {
+  type: "page_view" | "job_view" | "apply_click" | "save_job" | "search";
+  jobId?: number;
+  jobTitle?: string;
+  query?: string;
+  ts: number;
 };
 
 export type SentEmail = {
@@ -53,6 +70,9 @@ export type JobCriteria = {
   requiredKeywords: string[];
   notes?: string;
   screeningQuestions?: ScreeningQuestion[];
+  minExperienceYears?: number;
+  requiredQualLevel?: QualLevel;
+  disqualifyingUniversities?: string[];
 };
 
 export type PermissionOverride = {
@@ -67,6 +87,8 @@ export type PermissionOverride = {
   canManageCriteria: boolean;
   canShortlist: boolean;
   canViewApplications: boolean;
+  canScreenInterns: boolean;
+  canSendNotifications: boolean;
 };
 
 // ─── RBAC ─────────────────────────────────────────────────────────────────────
@@ -76,16 +98,19 @@ const ROLE_DEFAULTS: Record<AdminRole, Partial<PermissionOverride>> = {
     canViewAudit: true, canManageJobs: true, canExport: true, canViewStaff: true,
     canManageSettings: true, canGrantPermissions: true, canManageCriteria: true,
     canShortlist: true, canViewApplications: true,
+    canScreenInterns: true, canSendNotifications: true,
   },
   hr: {
     canViewAudit: false, canManageJobs: true, canExport: true, canViewStaff: true,
     canManageSettings: false, canGrantPermissions: false, canManageCriteria: true,
     canShortlist: true, canViewApplications: true,
+    canScreenInterns: true, canSendNotifications: true,
   },
   recruiter: {
     canViewAudit: false, canManageJobs: false, canExport: false, canViewStaff: false,
     canManageSettings: false, canGrantPermissions: false, canManageCriteria: true,
     canShortlist: true, canViewApplications: true,
+    canScreenInterns: false, canSendNotifications: false,
   },
 };
 
@@ -185,6 +210,53 @@ export const EMPTY_CV: CvProfile = {
   nextOfKin: { name: "", relationship: "", phone: "" },
 };
 
+const DEMO_CV_STORE: Record<string, CvProfile> = {
+  "j.bukenya@gmail.com": {
+    personal: {
+      firstName: "John", lastName: "Bukenya",
+      dob: "1990-03-15", gender: "Male", nationality: "Ugandan",
+      nin: "CM79000315BUKJN", phone: "+256 701 234 567",
+      email: "j.bukenya@gmail.com", address: "Plot 45, Kisaasi, Kampala",
+    },
+    highestLevel: "Degree",
+    qualifications: [
+      { level: "Degree", course: "BSc Electrical Engineering", institution: "Makerere University", year: "2013" },
+      { level: "A-Level", course: "PCM", institution: "Namilyango College", school: "Namilyango College", year: "2009" },
+    ],
+    experience: [
+      { title: "Air Traffic Control Officer", organisation: "Uganda Civil Aviation Authority", start: "2014-01-01", end: "2024-12-31", description: "Managed en-route and approach traffic at Entebbe ACC. Supervised radar and procedural control." },
+    ],
+    skills: ["Air Traffic Control", "Radar Systems", "Radio Communication", "ICAO Procedures", "Emergency Handling", "Team Leadership"],
+    referees: [
+      { name: "Col. Peter Wamala", title: "Director, Air Traffic Management", organisation: "UCAA", phone: "+256 414 352 000", email: "p.wamala@caa.co.ug" },
+      { name: "Dr. Rose Nalwoga", title: "Head of Department", organisation: "Makerere University", phone: "+256 772 900 100", email: "r.nalwoga@mak.ac.ug" },
+    ],
+    nextOfKin: { name: "Margaret Bukenya", relationship: "Spouse", phone: "+256 772 111 222" },
+  },
+  "m.auma@gmail.com": {
+    personal: {
+      firstName: "Mary", lastName: "Auma",
+      dob: "1992-07-22", gender: "Female", nationality: "Ugandan",
+      nin: "CF92000722AUMAM", phone: "+256 772 345 678",
+      email: "m.auma@gmail.com", address: "Plot 12B, Ntinda, Kampala",
+    },
+    highestLevel: "Degree",
+    qualifications: [
+      { level: "Degree", course: "Bachelor of Commerce (Accounting)", institution: "Kyambogo University", year: "2015" },
+      { level: "A-Level", course: "ECA", institution: "St Mary's College Namagunga", school: "St Mary's College Namagunga", year: "2011" },
+    ],
+    experience: [
+      { title: "Finance Analyst", organisation: "Stanbic Bank Uganda", start: "2016-03-01", end: "2024-01-31", description: "Led revenue assurance audits, reconciled accounts, and produced monthly financial and compliance reports." },
+    ],
+    skills: ["Financial Analysis", "Revenue Assurance", "IFRS Reporting", "MS Excel", "QuickBooks", "Budget Planning", "Internal Audit"],
+    referees: [
+      { name: "Mr. Charles Kiggundu", title: "Chief Finance Officer", organisation: "Stanbic Bank Uganda", phone: "+256 312 224 600", email: "c.kiggundu@stanbicbank.ug" },
+      { name: "Dr. Beatrice Nampijja", title: "Dean, School of Business", organisation: "Kyambogo University", phone: "+256 414 287 100", email: "b.nampijja@kyu.ac.ug" },
+    ],
+    nextOfKin: { name: "Robert Auma", relationship: "Brother", phone: "+256 701 999 888" },
+  },
+};
+
 // ─── Context shape ────────────────────────────────────────────────────────────
 
 type Ctx = {
@@ -231,6 +303,8 @@ type Ctx = {
   /** Log many emails in one state update + one localStorage write — use instead of logEmail in a loop. */
   bulkLogEmails: (emails: Omit<SentEmail, "id" | "sentAt">[]) => void;
   clearEmailLog: () => void;
+  analyticsEvents: AnalyticsEvent[];
+  trackEvent: (e: Omit<AnalyticsEvent, "ts">) => void;
 };
 
 const AppCtx = createContext<Ctx | null>(null);
@@ -405,9 +479,65 @@ const DEFAULT_SETTINGS: AdminSettings = {
   minAgeThreshold: 21,
   allowExternalInternalJobs: false,
   sessionTimeoutMinutes: 30,
+  emailSenderName: "CAA HR Team",
+  closingSoonDays: 7,
+  maxApplicationsPerCandidate: 5,
+  notifTemplates: {
+    shortlist: "Dear {name}, we are pleased to inform you that your application for {role} has been shortlisted. Our team will contact you with further instructions shortly.",
+    decline: "Dear {name}, thank you for applying for {role}. After careful review, we regret to inform you that your application has not been successful at this stage.",
+    interview: "Dear {name}, congratulations! Your application for {role} has progressed to the interview stage. Our HR team will contact you to confirm the date and time.",
+    offer: "Dear {name}, we are delighted to offer you the position of {role}. Please review the attached offer letter and respond within five (5) working days.",
+  },
 };
 
 // ─── Storage keys ─────────────────────────────────────────────────────────────
+
+function generateAnalyticsSeed(): AnalyticsEvent[] {
+  const now = Date.now();
+  const DAY = 86_400_000;
+  const events: AnalyticsEvent[] = [];
+  let s = 77391;
+  const rng = () => { s = lcg(s); return s / 0x100000000; };
+
+  const jobPool = [
+    { id: 1, title: "Senior Air Traffic Controller" },
+    { id: 8, title: "Approach Control Officer" },
+    { id: 2, title: "Principal Safety Inspector (Airworthiness)" },
+    { id: 3, title: "Systems Administrator" },
+    { id: 4, title: "Finance Officer (Revenue Assurance)" },
+    { id: 6, title: "ATC Trainee (Graduate Entry)" },
+  ];
+  const searchPool = ["air traffic", "safety", "ICT jobs", "finance", "entebbe", "procurement", "network", "ATC trainee"];
+
+  for (let d = 29; d >= 0; d--) {
+    const dayBase = now - d * DAY;
+    const pvCount = 18 + Math.round(rng() * 20);
+    for (let i = 0; i < pvCount; i++) events.push({ type: "page_view", ts: dayBase + Math.round(rng() * (DAY - 1)) });
+
+    const jvCount = 10 + Math.round(rng() * 16);
+    for (let i = 0; i < jvCount; i++) {
+      const j = jobPool[Math.floor(rng() * jobPool.length)];
+      events.push({ type: "job_view", jobId: j.id, jobTitle: j.title, ts: dayBase + Math.round(rng() * (DAY - 1)) });
+    }
+
+    const acCount = 2 + Math.round(rng() * 5);
+    for (let i = 0; i < acCount; i++) {
+      const j = jobPool[Math.floor(rng() * jobPool.length)];
+      events.push({ type: "apply_click", jobId: j.id, jobTitle: j.title, ts: dayBase + Math.round(rng() * (DAY - 1)) });
+    }
+
+    const sCount = 1 + Math.round(rng() * 3);
+    for (let i = 0; i < sCount; i++) {
+      events.push({ type: "search", query: searchPool[Math.floor(rng() * searchPool.length)], ts: dayBase + Math.round(rng() * (DAY - 1)) });
+    }
+
+    if (rng() > 0.4) {
+      const j = jobPool[Math.floor(rng() * jobPool.length)];
+      events.push({ type: "save_job", jobId: j.id, jobTitle: j.title, ts: dayBase + Math.round(rng() * (DAY - 1)) });
+    }
+  }
+  return events;
+}
 
 const STORAGE_KEY    = "caa_auth_v1";
 const CV_KEY         = "caa_cv_v1";
@@ -420,6 +550,7 @@ const NOTIF_KEY      = "caa_notif_v1";
 const CRITERIA_KEY   = "caa_criteria_v1";
 const PERMS_KEY      = "caa_perms_v1";
 const EMAILS_KEY     = "caa_emails_v1";
+const ANALYTICS_KEY  = "caa_analytics_v1";
 
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
@@ -431,13 +562,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [applications, setApplications] = useState<Application[]>(APPLICATIONS);
   const [cv, setCv] = useState<CvProfile>(EMPTY_CV);
   const [hasCv, setHasCv] = useState(false);
-  const [cvStore, setCvStore] = useState<Record<string, CvProfile>>({});
+  const [cvStore, setCvStore] = useState<Record<string, CvProfile>>(DEMO_CV_STORE);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [settings, setSettings] = useState<AdminSettings>(DEFAULT_SETTINGS);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [criteria, setCriteria] = useState<JobCriteria[]>([]);
   const [permissionOverrides, setPermissionOverrides] = useState<PermissionOverride[]>([]);
   const [sentEmails, setSentEmails] = useState<SentEmail[]>([]);
+  const [analyticsEvents, setAnalyticsEvents] = useState<AnalyticsEvent[]>(generateAnalyticsSeed);
 
   useEffect(() => {
     try {
@@ -461,11 +593,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const rc = localStorage.getItem(CV_KEY);
       if (rc) { setCv(JSON.parse(rc)); setHasCv(true); }
       const rcs = localStorage.getItem(CV_STORE_KEY);
-      if (rcs) setCvStore(JSON.parse(rcs));
+      if (rcs) setCvStore({ ...DEMO_CV_STORE, ...JSON.parse(rcs) });
       const rau = localStorage.getItem(AUDIT_KEY);
       if (rau) setAudit(JSON.parse(rau));
       const rs = localStorage.getItem(SETTINGS_KEY);
-      if (rs) setSettings(JSON.parse(rs));
+      if (rs) setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(rs) });
       const rn = localStorage.getItem(NOTIF_KEY);
       if (rn) setNotifications(JSON.parse(rn));
       const rcr = localStorage.getItem(CRITERIA_KEY);
@@ -474,6 +606,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (rp) setPermissionOverrides(JSON.parse(rp));
       const rem = localStorage.getItem(EMAILS_KEY);
       if (rem) setSentEmails(JSON.parse(rem));
+      const ran = localStorage.getItem(ANALYTICS_KEY);
+      if (ran) setAnalyticsEvents((seed) => [...seed, ...JSON.parse(ran)]);
     } catch {}
   }, []);
 
@@ -506,6 +640,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   };
 
   const addApplication: Ctx["addApplication"] = (a) => {
+    const cap = settings.maxApplicationsPerCandidate;
+    if (cap > 0 && a.candidateEmail) {
+      const email = a.candidateEmail.toLowerCase();
+      const active = applications.filter(
+        (x) => x.candidateEmail?.toLowerCase() === email && x.status !== "Declined"
+      ).length;
+      if (active >= cap) {
+        pushToast({ type: "warning", title: "Application limit reached", message: `You may not have more than ${cap} active application${cap !== 1 ? "s" : ""} at one time.` });
+      }
+    }
     const newApp: Application = {
       ...a,
       id: Date.now(),
@@ -657,6 +801,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try { localStorage.removeItem(EMAILS_KEY); } catch {}
   };
 
+  const trackEvent: Ctx["trackEvent"] = (e) => {
+    const entry: AnalyticsEvent = { ...e, ts: Date.now() };
+    setAnalyticsEvents((prev) => {
+      const next = [...prev, entry];
+      try { localStorage.setItem(ANALYTICS_KEY, JSON.stringify(next.filter(ev => ev.ts > Date.now() - 30 * 86_400_000))); } catch {}
+      return next;
+    });
+  };
+
   return (
     <AppCtx.Provider
       value={{
@@ -673,6 +826,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         criteria, saveCriteria,
         permissionOverrides, savePermissionOverride,
         sentEmails, logEmail, bulkLogEmails, clearEmailLog,
+        analyticsEvents, trackEvent,
       }}
     >
       {children}
